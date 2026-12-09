@@ -81,6 +81,8 @@ object RemoteSettingsBridge {
                 .putInt(SettingsStore.KEY_PIN_LAYOUT_HEIGHT_DELTA_DP, snapshot.pinLayoutKeyboardHeightDeltaDp)
                 .putInt(SettingsStore.KEY_PIN_LAYOUT_HORIZONTAL_MARGIN_DP, snapshot.pinLayoutHorizontalMarginDp)
                 .putInt(SettingsStore.KEY_PIN_LAYOUT_BUTTON_RADIUS_PERCENT, snapshot.pinLayoutButtonRadiusPercent)
+                .putBoolean(SettingsStore.KEY_PIN_LAYOUT_FOLLOW_PROMPT_ENABLED, snapshot.pinLayoutFollowPromptEnabled)
+                .putInt(SettingsStore.KEY_PIN_LAYOUT_PROMPT_HEIGHT_DELTA_DP, snapshot.pinLayoutPromptHeightDeltaDp)
                 .putBoolean(SettingsStore.KEY_WALLPAPER_BLUR_DISABLED, snapshot.wallpaperBlurDisabled)
                 .putBoolean(SettingsStore.KEY_LOCKSCREEN_ENABLED, snapshot.lockscreenEnabled)
                 .putBoolean(SettingsStore.KEY_APP_LOCK_ENABLED, snapshot.appLockEnabled)
@@ -167,5 +169,7 @@ object RemoteSettingsBridge {
         val localFacePreviewRequest: Long,
         val localFacePreviewUntilMs: Long,
         val middleScalePercent: Int = MiddleIslandSize.DEFAULT_PERCENT,
+        val pinLayoutFollowPromptEnabled: Boolean = PinLayoutConfig.DEFAULT_FOLLOW_PROMPT_ENABLED,
+        val pinLayoutPromptHeightDeltaDp: Int = PinLayoutConfig.DEFAULT_PROMPT_HEIGHT_DELTA_DP,
     )
 }

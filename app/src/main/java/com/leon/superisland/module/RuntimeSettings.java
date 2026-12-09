@@ -129,11 +129,26 @@ public final class RuntimeSettings {
                 PinLayoutConfig.MIN_BUTTON_RADIUS_PERCENT, PinLayoutConfig.MAX_BUTTON_RADIUS_PERCENT));
     }
 
+    /** 读取提示文字跟随键盘开关，热读取，无需重启。 */
+    public static boolean pinLayoutFollowPromptEnabled() {
+        return readBoolean("lockscreen_pin_layout_follow_prompt_enabled",
+                PinLayoutConfig.DEFAULT_FOLLOW_PROMPT_ENABLED);
+    }
+
+    /** 读取提示文字手动高度增量，正值上移、负值下移。 */
+    public static int pinLayoutPromptHeightDeltaDp() {
+        return PinLayoutConfig.normalizePromptHeightDelta(readInt(
+                "lockscreen_pin_layout_prompt_height_delta_dp",
+                PinLayoutConfig.DEFAULT_PROMPT_HEIGHT_DELTA_DP,
+                PinLayoutConfig.MIN_PROMPT_HEIGHT_DELTA_DP, PinLayoutConfig.MAX_PROMPT_HEIGHT_DELTA_DP));
+    }
+
     /** 一次读取完整布局快照，供键盘与锁屏页在同一个布局阶段保持一致。 */
     public static PinLayoutConfig.Snapshot pinLayoutSnapshot() {
-        return new PinLayoutConfig.Snapshot(pinLayoutEnabled(), pinLayoutRowSpacingDp(),
-                pinLayoutKeyboardHeightDeltaDp(), pinLayoutHorizontalMarginDp(),
-                pinLayoutButtonRadiusPercent());
+        return new PinLayoutConfig.Snapshot(pinLayoutEnabled(), pinLayoutFollowPromptEnabled(),
+                pinLayoutRowSpacingDp(), pinLayoutKeyboardHeightDeltaDp(),
+                pinLayoutHorizontalMarginDp(), pinLayoutButtonRadiusPercent(),
+                pinLayoutPromptHeightDeltaDp());
     }
 
     /** 读取锁屏壁纸模糊关闭开关；调用方在进程启动时采样。 */

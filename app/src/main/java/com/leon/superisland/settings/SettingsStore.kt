@@ -117,6 +117,27 @@ class SettingsStore(context: Context) {
         syncRemote()
     }
 
+    /** 读取提示文字跟随键盘开关，旧安装默认关闭。 */
+    fun isPinLayoutFollowPromptEnabled(): Boolean =
+        preferences.getBoolean(KEY_PIN_LAYOUT_FOLLOW_PROMPT_ENABLED, PinLayoutConfig.DEFAULT_FOLLOW_PROMPT_ENABLED)
+
+    fun setPinLayoutFollowPromptEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_PIN_LAYOUT_FOLLOW_PROMPT_ENABLED, enabled).apply()
+        syncRemote()
+    }
+
+    /** 读取提示文字手动高度增量，正值上移、负值下移。 */
+    fun getPinLayoutPromptHeightDeltaDp(): Int = PinLayoutConfig.normalizePromptHeightDelta(
+        preferences.getInt(KEY_PIN_LAYOUT_PROMPT_HEIGHT_DELTA_DP, PinLayoutConfig.DEFAULT_PROMPT_HEIGHT_DELTA_DP),
+    )
+
+    fun setPinLayoutPromptHeightDeltaDp(dp: Int) {
+        preferences.edit()
+            .putInt(KEY_PIN_LAYOUT_PROMPT_HEIGHT_DELTA_DP, PinLayoutConfig.normalizePromptHeightDelta(dp))
+            .apply()
+        syncRemote()
+    }
+
     /** 一键恢复四个布局参数，不改变自定义布局总开关。 */
     fun resetPinLayoutSettings() {
         preferences.edit()
@@ -124,6 +145,7 @@ class SettingsStore(context: Context) {
             .putInt(KEY_PIN_LAYOUT_HEIGHT_DELTA_DP, PinLayoutConfig.DEFAULT_KEYBOARD_HEIGHT_DELTA_DP)
             .putInt(KEY_PIN_LAYOUT_HORIZONTAL_MARGIN_DP, PinLayoutConfig.DEFAULT_HORIZONTAL_MARGIN_DP)
             .putInt(KEY_PIN_LAYOUT_BUTTON_RADIUS_PERCENT, PinLayoutConfig.DEFAULT_BUTTON_RADIUS_PERCENT)
+            .putInt(KEY_PIN_LAYOUT_PROMPT_HEIGHT_DELTA_DP, PinLayoutConfig.DEFAULT_PROMPT_HEIGHT_DELTA_DP)
             .apply()
         syncRemote()
     }
@@ -454,6 +476,8 @@ class SettingsStore(context: Context) {
                 pinLayoutKeyboardHeightDeltaDp = getPinLayoutKeyboardHeightDeltaDp(),
                 pinLayoutHorizontalMarginDp = getPinLayoutHorizontalMarginDp(),
                 pinLayoutButtonRadiusPercent = getPinLayoutButtonRadiusPercent(),
+                pinLayoutFollowPromptEnabled = isPinLayoutFollowPromptEnabled(),
+                pinLayoutPromptHeightDeltaDp = getPinLayoutPromptHeightDeltaDp(),
                 wallpaperBlurDisabled = isWallpaperBlurDisabled(),
                 appLockEnabled = isAppLockEnabled(),
                 appLockExitHoldMs = getAppLockExitHoldMs(),
@@ -496,6 +520,8 @@ class SettingsStore(context: Context) {
         const val KEY_PIN_LAYOUT_HEIGHT_DELTA_DP = "lockscreen_pin_layout_height_delta_dp"
         const val KEY_PIN_LAYOUT_HORIZONTAL_MARGIN_DP = "lockscreen_pin_layout_horizontal_margin_dp"
         const val KEY_PIN_LAYOUT_BUTTON_RADIUS_PERCENT = "lockscreen_pin_layout_button_radius_percent"
+        const val KEY_PIN_LAYOUT_FOLLOW_PROMPT_ENABLED = "lockscreen_pin_layout_follow_prompt_enabled"
+        const val KEY_PIN_LAYOUT_PROMPT_HEIGHT_DELTA_DP = "lockscreen_pin_layout_prompt_height_delta_dp"
         const val KEY_WALLPAPER_BLUR_DISABLED = "lockscreen_wallpaper_blur_disabled"
         const val KEY_THEME_MODE = "app_theme_mode"
         const val KEY_APP_LOCK_ENABLED = "app_lock_enabled"

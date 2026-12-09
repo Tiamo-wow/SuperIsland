@@ -5,6 +5,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import com.leon.superisland.module.RuntimeSettings;
 import com.leon.superisland.settings.PinLayoutConfig;
+import java.lang.reflect.Field;
 
 /**
  * 一个普通 PIN 页的布局叠加状态。
@@ -19,6 +20,9 @@ import com.leon.superisland.settings.PinLayoutConfig;
  *   <li>左右边距只改容器宽度，负数向两侧拓宽、正数向中间收拢；</li>
  *   <li>按钮半径以固定基准短边计算，与前三项完全无关。</li>
  * </ul>
+ *
+ * <p>可选的“提示文字跟随键盘”只改 {@code mBouncerMessageAreaTitle} 的 topMargin；系统进场与返回动画
+ * 每帧都会覆写提示文字的 translationY，因此不能用 translationY 表达位移。</p>
  */
 final class PinLayoutSession {
     private static final int MIN_CONTAINER_HEIGHT_DP = 260;
@@ -26,12 +30,18 @@ final class PinLayoutSession {
     private static final int MIN_VISIBLE_WIDTH_DP = 180;
     /** 底部留白耗尽后允许的最大额外下沉，避免底部功能栏被手势条覆盖。 */
     private static final int MAX_SINK_DP = 28;
+    /** 提示文字向上跟随的顶部安全边距（相对可见区域顶边），避开状态栏与超级岛。 */
+    private static final int TOP_SAFE_DP = 48;
+    /** 提示文字与密码圆点行之间保留的最小间距。 */
+    private static final int PROMPT_GAP_DP = 12;
 
     private final View page;
     private final PinLayoutTargets targets;
     private final Value containerHeight = new Value();
     private final Value containerWidth = new Value();
     private final Value[] rowBottom = {new Value(), new Value(), new Value(), new Value()};
+    /** 提示文字主行的 topMargin；副行会自动跟随，不需要单独记录。 */
+    private final Value promptTop = new Value();
 
     /** 纵向位置：只记录一次系统基准，之后按差值分配。 */
     private boolean baselineCaptured;
@@ -63,10 +73,23 @@ final class PinLayoutSession {
             if (container == null) return;
             captureBaseline(container);
             int spacingDelta = applyRowSpacing(snapshot);
-            applyContainerHeight(container, spacingDelta);
-            applyContainerWidth(container, snapshot);
-            applyVerticalPosition(container, snapshot);
-            if (!snapshot.equals(applied) || !appliedNow) page.post(page::requestLayout);
+            boolean changed = applyContainerHeight(container, spacingDelta);
+            changed |= applyContainerWidth(container, snapshot);
+            int[] vertical = applyVerticalPosition(container, snapshot);
+            // 容器高度变矮时顶边下移，与纵向位置一起构成提示文字的跟随位移。
+            int heightShift = containerHeight.active
+                    ? containerHeight.base - containerHeight.applied : 0;
+            changed |= applyPromptPosition(container, snapshot, vertical[0] + heightShift,
+                    vertical[1], vertical[2], vertical[3]);
+            boolean snapshotChanged = !snapshot.equals(applied) || !appliedNow;
+            if (changed || snapshotChanged) page.post(page::requestLayout);
+            if (snapshotChanged) {
+                RuntimeSettings.persistInfo("SuperIsland", "PIN_LAYOUT 页面已应用 enabled="
+                        + snapshot.enabled + " follow=" + snapshot.followPrompt
+                        + " rowSpacing=" + snapshot.rowSpacingDeltaDp + "dp heightDelta="
+                        + snapshot.keyboardHeightDeltaDp + "dp promptDelta="
+                        + snapshot.promptHeightDeltaDp + "dp");
+            }
             applied = snapshot;
             appliedNow = true;
         } catch (Throwable ignored) {
@@ -79,6 +102,7 @@ final class PinLayoutSession {
         applied = PinLayoutConfig.DEFAULT;
         if (!appliedNow) return;
         appliedNow = false;
+        RuntimeSettings.persistInfo("SuperIsland", "PIN_LAYOUT 页面已恢复原生布局");
         try {
             ViewGroup container = (ViewGroup) targets.container.get(page);
             if (container != null && container.getLayoutParams() != null) {
@@ -108,6 +132,7 @@ final class PinLayoutSession {
             if (rows != null) {
                 for (int i = 0; i < rows.length; i++) restoreRowBottom(rows[i], i);
             }
+            restorePromptTop();
             page.post(page::requestLayout);
         } catch (Throwable ignored) {
             // 恢复失败交给系统下一次布局自愈。
@@ -253,9 +278,9 @@ final class PinLayoutSession {
     }
 
     /** 行间距多占的高度补回容器，保证每行高度（也就是按钮基准）不变。 */
-    private void applyContainerHeight(ViewGroup container, int spacingDelta) {
+    private boolean applyContainerHeight(ViewGroup container, int spacingDelta) {
         ViewGroup.LayoutParams params = container.getLayoutParams();
-        if (params == null) return;
+        if (params == null) return false;
         float density = page.getResources().getDisplayMetrics().density;
         int min = Math.round(MIN_CONTAINER_HEIGHT_DP * density);
         int max = maxContainerHeight(density);
@@ -263,13 +288,15 @@ final class PinLayoutSession {
         if (value != params.height) {
             params.height = value;
             container.setLayoutParams(params);
+            return true;
         }
+        return false;
     }
 
     /** 左右边距改的是容器宽度：负数向两侧拓宽，正数向中间收拢。 */
-    private void applyContainerWidth(ViewGroup container, PinLayoutConfig.Snapshot snapshot) {
+    private boolean applyContainerWidth(ViewGroup container, PinLayoutConfig.Snapshot snapshot) {
         ViewGroup.LayoutParams params = container.getLayoutParams();
-        if (params == null) return;
+        if (params == null) return false;
         float density = page.getResources().getDisplayMetrics().density;
         int min = Math.round(MIN_VISIBLE_WIDTH_DP * density);
         int max = Math.max(min, windowWidth());
@@ -278,14 +305,18 @@ final class PinLayoutSession {
         if (value != params.width) {
             params.width = value;
             container.setLayoutParams(params);
+            return true;
         }
+        return false;
     }
 
     /**
      * 纵向位置通过指纹底部留白实现：留白变大键盘上移、变小下沉。
      * 留白归零后若还要继续下沉，最多再补 {@link #MAX_SINK_DP} 的 translationY。
+     *
+     * @return {@code {纵向位移, 指纹留白, 容器底部间距, 额外下沉}}；位移正值向下。
      */
-    private void applyVerticalPosition(ViewGroup container, PinLayoutConfig.Snapshot snapshot) {
+    private int[] applyVerticalPosition(ViewGroup container, PinLayoutConfig.Snapshot snapshot) {
         float density = page.getResources().getDisplayMetrics().density;
         int delta = Math.round(snapshot.keyboardHeightDeltaDp * density);
         int totalBase = Math.max(0, baseFodHeight) + Math.max(0, baseContainerBottom);
@@ -319,7 +350,112 @@ final class PinLayoutSession {
         if (Math.abs(container.getTranslationY() - target) > .01f) {
             container.setTranslationY(target);
         }
+        return new int[]{totalBase - desired + sink, fodTarget, bottomTarget, sink};
     }
+
+    /**
+     * 提示文字定位：只改主提示的 topMargin，副提示在同一个垂直容器里会一起移动。
+     *
+     * <p>系统进场/返回动画每帧都会把提示文字的 translationY 写成动画值并在结束时归零，
+     * 因此这里不能用 translationY 表达位移；topMargin 不会被系统布局方法重写。</p>
+     *
+     * <p>位移由两部分叠加：跟随开关带来的键盘同步位移，以及用户手动设置的
+     * “提示文字高度增量”（正值上移、负值下移）。手动增量不依赖跟随开关。</p>
+     *
+     * @param shift       {@code pin_container} 顶边相对系统基准的位移，正值向下。
+     * @param fodTarget   实际生效的指纹底部留白。
+     * @param bottomTarget 实际生效的容器底部间距。
+     * @param sink        留白耗尽后的额外下沉。
+     * @return 是否修改了布局参数。
+     */
+    private boolean applyPromptPosition(ViewGroup container, PinLayoutConfig.Snapshot snapshot,
+                                        int shift, int fodTarget, int bottomTarget, int sink) {
+        View title = readView(targets.promptTitle);
+        if (title == null || !(title.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) {
+            return false;
+        }
+        ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) title.getLayoutParams();
+        if (!snapshot.followPrompt && snapshot.promptHeightDeltaDp == 0) return restorePromptTop();
+
+        float density = page.getResources().getDisplayMetrics().density;
+        // 正值上移等价于减少 topMargin，与“软键盘高度增量”的方向保持一致。
+        int followShift = snapshot.followPrompt ? shift : 0;
+        int manualShift = -Math.round(snapshot.promptHeightDeltaDp * density);
+        int totalShift = followShift + manualShift;
+        int base = promptTop.active && margins.topMargin == promptTop.applied
+                ? promptTop.base : margins.topMargin;
+        // 向上限幅：不压到状态栏与超级岛，也不与人脸解锁图标重叠。
+        int min;
+        View face = readView(targets.faceView);
+        View header = readView(targets.headerView);
+        if (face != null && face.getVisibility() == View.VISIBLE) {
+            min = Math.min(base, 0);
+        } else if (header != null && header.getHeight() > 0) {
+            // 头部容器里的人脸图标不可见时，只允许借用安全边距以上的空白。
+            int safe = Math.round(TOP_SAFE_DP * density);
+            min = Math.min(base, safe - header.getHeight());
+        } else {
+            min = Math.min(base, 0);
+        }
+        // 向下限幅：与密码圆点行保留最小间距，避免提示文字盖住 row0。
+        int max = Integer.MAX_VALUE;
+        ViewGroup.LayoutParams containerParams = container.getLayoutParams();
+        int containerPx = containerParams == null ? 0 : containerParams.height;
+        if (page.getHeight() > 0 && title.getHeight() > 0 && containerPx > 0) {
+            int headerBottom = header != null && header.getHeight() > 0
+                    ? header.getBottom() : title.getTop() - margins.topMargin;
+            int blockHeight = Math.max(title.getHeight(), promptBottomPx(title) - title.getTop());
+            int targetContainerTop = page.getHeight() - fodTarget - bottomTarget
+                    + Math.round(baseTranslationY) + sink - containerPx;
+            int gap = Math.round(PROMPT_GAP_DP * density);
+            int computedMax = targetContainerTop - gap - blockHeight - headerBottom;
+            max = Math.max(min, Math.max(base, computedMax));
+        }
+        int value = applyValue(promptTop, margins.topMargin, totalShift, min, max);
+        if (value == margins.topMargin) return false;
+        margins.topMargin = value;
+        title.setLayoutParams(margins);
+        return true;
+    }
+
+    /** 关闭跟随或回退时把主提示的 topMargin 写回系统基准。 */
+    private boolean restorePromptTop() {
+        View title = readView(targets.promptTitle);
+        if (title == null || !(title.getLayoutParams() instanceof ViewGroup.MarginLayoutParams)) {
+            return false;
+        }
+        if (!promptTop.active) return false;
+        ViewGroup.MarginLayoutParams margins = (ViewGroup.MarginLayoutParams) title.getLayoutParams();
+        int value = restoreValue(promptTop, margins.topMargin);
+        if (value == margins.topMargin) return false;
+        margins.topMargin = value;
+        title.setLayoutParams(margins);
+        return true;
+    }
+
+    private View readView(Field field) {
+        if (field == null) return null;
+        try {
+            Object value = field.get(page);
+            return value instanceof View ? (View) value : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 主提示到副提示底边的像素高度，用于向下限幅。 */
+    private int promptBottomPx(View title) {
+        int bottom = title.getBottom();
+        View message = readView(targets.promptMessage);
+        if (message != null && message.getBottom() > bottom && message.getVisibility() != View.GONE) {
+            bottom = message.getBottom();
+            if (message.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+                bottom += Math.max(0, ((ViewGroup.MarginLayoutParams) message.getLayoutParams()).bottomMargin);
+            }
+        }
+        return bottom;
+    }
+
 
     /** 容器高度最多占到屏幕的 78%，为锁屏时间与提示区留出空间。 */
     private int maxContainerHeight(float density) {

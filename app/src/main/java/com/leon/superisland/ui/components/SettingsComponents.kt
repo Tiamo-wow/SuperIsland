@@ -2,6 +2,7 @@ package com.leon.superisland.ui.components
 
 import androidx.compose.ui.graphics.vector.ImageVector
 import top.yukonga.miuix.kmp.icon.extended.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -20,10 +21,13 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 
-/** 设置页面采用草图边距，各分组自行提供组间距离。 */
+/** 设置页面采用草图边距，各分组自行提供组间距离；需要跟随滚动时由调用方传入 scrollState。 */
 @Composable
-fun SettingsPage(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+fun SettingsPage(
+    scrollState: ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().verticalScroll(scrollState)
         .padding(start = 19.dp, end = 19.dp, top = 6.dp, bottom = 26.dp), content = content)
 }
 

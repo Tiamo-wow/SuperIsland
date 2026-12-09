@@ -37,6 +37,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,7 +56,33 @@ data class PinLayoutPreviewConfig(
     val horizontalMarginDp: Int = PinLayoutConfig.DEFAULT_HORIZONTAL_MARGIN_DP,
     val buttonRadiusPercent: Int = PinLayoutConfig.DEFAULT_BUTTON_RADIUS_PERCENT,
     val pinGlass: Boolean = false,
+    val followPrompt: Boolean = PinLayoutConfig.DEFAULT_FOLLOW_PROMPT_ENABLED,
+    val promptHeightDeltaDp: Int = PinLayoutConfig.DEFAULT_PROMPT_HEIGHT_DELTA_DP,
 )
+
+/** 预览需要展示的壁纸，页面内多个预览卡片共享同一份解码结果。 */
+data class PinLayoutWallpaperState(
+    val bitmap: ImageBitmap? = null,
+    val isFallback: Boolean = false,
+)
+
+/** 只读取一次锁屏壁纸，供大预览和悬浮小窗共用。 */
+@Composable
+fun rememberPinLayoutWallpaper(): PinLayoutWallpaperState {
+    val context = LocalContext.current
+    var state by remember { mutableStateOf(PinLayoutWallpaperState()) }
+    LaunchedEffect(Unit) {
+        val result = withContext(Dispatchers.IO) { RootWallpaperReader.read(context, 0) }
+        val preview = result.getOrNull() ?: return@LaunchedEffect
+        state = PinLayoutWallpaperState(
+            bitmap = runCatching {
+                BitmapFactory.decodeByteArray(preview.bytes, 0, preview.bytes.size)?.asImageBitmap()
+            }.getOrNull(),
+            isFallback = preview.isFallback,
+        )
+    }
+    return state
+}
 
 /**
  * 锁屏密码页的等比示意图。
@@ -66,36 +93,33 @@ data class PinLayoutPreviewConfig(
  * 左右边距改容器宽度；按钮直径只跟“按钮半径”走。</p>
  */
 @Composable
-fun PinLayoutPreviewCard(config: PinLayoutPreviewConfig, modifier: Modifier = Modifier) {
+fun PinLayoutPreviewCard(
+    config: PinLayoutPreviewConfig,
+    modifier: Modifier = Modifier,
+    previewHeight: Dp = 300.dp,
+    cornerRadius: Dp = 18.dp,
+    showFallbackHint: Boolean = true,
+    fillWidth: Boolean = true,
+    wallpaperState: PinLayoutWallpaperState = rememberPinLayoutWallpaper(),
+) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val metrics = context.resources.displayMetrics
     val screenWidth = metrics.widthPixels.coerceAtLeast(1).toFloat()
     val screenHeight = metrics.heightPixels.coerceAtLeast(1).toFloat()
-    var wallpaper by remember { mutableStateOf<ImageBitmap?>(null) }
-    var fallback by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        val result = withContext(Dispatchers.IO) { RootWallpaperReader.read(context, 0) }
-        val preview = result.getOrNull() ?: return@LaunchedEffect
-        fallback = preview.isFallback
-        wallpaper = runCatching {
-            BitmapFactory.decodeByteArray(preview.bytes, 0, preview.bytes.size)?.asImageBitmap()
-        }.getOrNull()
-    }
     val measurer = rememberTextMeasurer()
-    // 限高保证开关、滑块与重置按钮能同屏看到。
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.height(300.dp).aspectRatio(screenWidth / screenHeight)
-                .clip(RoundedCornerShape(18.dp)).background(Color(0xFF232326)),
-        ) {
-            wallpaper?.let { image ->
+    val previewModifier = Modifier.height(previewHeight).aspectRatio(screenWidth / screenHeight)
+        .clip(RoundedCornerShape(cornerRadius)).background(Color(0xFF232326))
+    // 限高保证开关、滑块与重置按钮能同屏看到；悬浮小窗只包住预览本身。
+    Box(if (fillWidth) modifier.fillMaxWidth() else modifier, contentAlignment = Alignment.Center) {
+        Box(previewModifier) {
+            wallpaperState.bitmap?.let { image ->
                 Image(image, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
             }
             Canvas(Modifier.matchParentSize()) {
                 drawPreview(config, density.density, density.fontScale, screenWidth, screenHeight, measurer)
             }
-            if (fallback) {
+            if (showFallbackHint && wallpaperState.isFallback) {
                 Column(
                     Modifier.align(Alignment.BottomCenter)
                         .padding(bottom = 8.dp, start = 10.dp, end = 10.dp),
@@ -155,6 +179,9 @@ private fun DrawScope.drawPreview(
     // 行间距多占的高度由容器补足，所以行高恒为 62dp。
     var containerHeightDp = ROW_HEIGHT_DP * 6f
     for (margin in margins) containerHeightDp += margin
+    // 系统基准容器高度，用于换算提示文字跟随时的纵向位移。
+    val baseContainerHeightDp = ROW_HEIGHT_DP * 6f + ROW0_MARGIN_DP + ROW_1_3_MARGIN_DP * 3f +
+        ROW4_MARGIN_DP + ROW5_MARGIN_DP
 
     var bottomSpaceDp = BASE_BOTTOM_SPACE_DP
     var sinkDp = 0f
@@ -187,7 +214,16 @@ private fun DrawScope.drawPreview(
     }
 
     // 顶部：锁头 + “输入密码”，与真实 bouncer 一致，不画时钟与日期。
-    val headerCenterY = containerTop - px(96f)
+    // 跟随开关按 pin_container 顶边位移联动；手动高度增量在其基础上再叠加（正值上移）。
+    val baseContainerTop = size.height - px(BASE_BOTTOM_SPACE_DP) - px(baseContainerHeightDp)
+    val baseHeaderCenterY = baseContainerTop - px(96f)
+    val promptShift = (if (config.enabled && config.followPrompt) containerTop - baseContainerTop else 0f) -
+        px(if (config.enabled) config.promptHeightDeltaDp.toFloat() else 0f)
+    val headerCenterY = if (config.enabled && (config.followPrompt || config.promptHeightDeltaDp != 0)) {
+        val lowest = px(58f)
+        val highest = (containerTop - px(46f)).coerceAtLeast(lowest)
+        (baseHeaderCenterY + promptShift).coerceIn(lowest, highest)
+    } else baseHeaderCenterY
     drawLockIcon(Offset(size.width / 2f, headerCenterY), px(11f), white.copy(alpha = .92f), px(1.6f))
     drawCentered(
         measurer, "输入密码", textSize(px(15f)),

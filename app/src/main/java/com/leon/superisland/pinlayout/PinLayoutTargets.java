@@ -22,10 +22,20 @@ final class PinLayoutTargets {
     /** 可选：指纹底部留白，用于纵向位置而不压缩行高。 */
     final Field bottomSpace;
 
+    /** 可选：提示文字（主/副）与头部容器；缺失时只跳过提示跟随。 */
+    final Field promptTitle, promptMessage, headerView, faceView;
+
     /** 可选：原生数字键按压波纹半径。 */
     final boolean ripple;
     final Method rippleAdd, rippleClear, keyLayout;
     final Field pressedFrom, pressedTo, released, outerRadius, innerRadius, rippleAlpha;
+
+    /** 可选：页面每次布局都会走的入口，用接收热点更新。 */
+    final Method pageLayout;
+
+    /** 可选：控制器生命周期入口，在密码页复用时不经过 inflate 也能重算。 */
+    final Method controllerResetState, controllerViewAttached, controllerResume;
+    final Field controllerView;
 
     PinLayoutTargets(ClassLoader loader) throws ReflectiveOperationException {
         page = Class.forName("com.android.keyguard.KeyguardPINView", false, loader);
@@ -57,6 +67,12 @@ final class PinLayoutTargets {
         }
         bottomSpace = space;
 
+        // 这些成员声明在 KeyguardInputView 上，沿父类链查找，缺失时只关闭提示跟随。
+        promptTitle = optionalField(page, "mBouncerMessageAreaTitle", View.class);
+        promptMessage = optionalField(page, "mBouncerMessageArea", View.class);
+        headerView = optionalField(page, "mFlHeaderView", View.class);
+        faceView = optionalField(page, "mFaceUnlockView", View.class);
+
         Ripple probe = Ripple.inspect(loader);
         ripple = probe != null;
         rippleAdd = probe == null ? null : probe.add;
@@ -68,6 +84,14 @@ final class PinLayoutTargets {
         outerRadius = probe == null ? null : probe.outerRadius;
         innerRadius = probe == null ? null : probe.innerRadius;
         rippleAlpha = probe == null ? null : probe.alpha;
+
+        pageLayout = optionalMethod(page, "onLayout", void.class,
+                boolean.class, int.class, int.class, int.class, int.class);
+        Class<?> controller = optionalClass(loader, "com.android.keyguard.KeyguardPinViewController");
+        controllerResetState = optionalMethod(controller, "resetState", void.class);
+        controllerViewAttached = optionalMethod(controller, "onViewAttached", void.class);
+        controllerResume = optionalMethod(controller, "onResume", void.class, int.class);
+        controllerView = optionalField(controller, "mView", View.class);
     }
 
     private static Method method(Class<?> owner, String name, Class<?> result, Class<?>... args)
@@ -100,6 +124,60 @@ final class PinLayoutTargets {
         }
         field.setAccessible(true);
         return field;
+    }
+
+    /**
+     * 沿父类链查找可选成员，找不到或类型不符时返回 {@code null}。
+     *
+     * <p>提示文字与头部容器声明在 {@code KeyguardInputView}，不在 {@code KeyguardPINView} 上，
+     * 因此不能用只查本类的 {@link #field}。</p>
+     */
+    private static Field optionalField(Class<?> owner, String name, Class<?> type) {
+        for (Class<?> current = owner; current != null; current = current.getSuperclass()) {
+            try {
+                Field field = current.getDeclaredField(name);
+                if (Modifier.isStatic(field.getModifiers()) || !type.isAssignableFrom(field.getType())) {
+                    return null;
+                }
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException ignored) {
+                // 继续沿父类查找。
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** 可选类名；ROM 缺少对应实现时返回 {@code null}，不阻断基础布局。 */
+    private static Class<?> optionalClass(ClassLoader loader, String name) {
+        try {
+            return Class.forName(name, false, loader);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 沿父类链查找可选方法；找不到或签名不符时返回 {@code null}。 */
+    private static Method optionalMethod(Class<?> owner, String name, Class<?> result, Class<?>... args) {
+        if (owner == null) return null;
+        for (Class<?> current = owner; current != null; current = current.getSuperclass()) {
+            for (Method method : current.getDeclaredMethods()) {
+                if (!method.getName().equals(name) || method.getReturnType() != result
+                        || Modifier.isStatic(method.getModifiers())
+                        || !Arrays.equals(method.getParameterTypes(), args)) {
+                    continue;
+                }
+                try {
+                    method.setAccessible(true);
+                    return method;
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 
     /** 原生数字键波纹的三组动画状态；任一缺失即整体放弃该项。 */
