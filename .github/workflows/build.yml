@@ -12,15 +12,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # runner already ships the Android SDK; only accept licenses,
+      # AGP downloads the required platforms/build-tools during the build.
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --console=plain --no-daemon
-      # 仅做编译校验：CI 生成的 APK 使用临时 Debug 签名，不作为 Release 附件发布。
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --console=plain --no-daemon
+      # Compile check only: CI uses a throwaway debug signature and never publishes this APK.
       - name: Upload debug APK (artifact only)
         uses: actions/upload-artifact@v4
         with:
