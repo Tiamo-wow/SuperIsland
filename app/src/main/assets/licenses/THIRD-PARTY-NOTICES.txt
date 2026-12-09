@@ -1,0 +1,20 @@
+本应用使用的组件及其版本列在各详情页。组件保留各自的版权，依赖使用 Apache License 2.0。
+
+Kotlin 标准库与扩展库由 JetBrains 及各项目贡献者提供。
+kotlinx.coroutines 1.9.0 原始许可证中的版权声明为
+Copyright 2000-2020 JetBrains s.r.o. and Kotlin Programming Language contributors.
+
+AndroidX 由 Android Open Source Project 及项目贡献者提供。Compose Multiplatform 由 JetBrains 及项目贡献者提供。
+Miuix、libxposed Service、Poko、JSpecify、JetBrains Annotations 和 Guava ListenableFuture 的版权归各项目原作者及贡献者。
+本次依赖包中未发现另附的 NOTICE 文件，AndroidX 和 Compose 自带的 META-INF 许可证继续随包保留。
+
+Miuix 与 libxposed 图标改由应用生成的字母徽标表示，不再随包分发上游组织头像。
+
+Kotlin 图标来自官方品牌素材包，仅用于标识 Kotlin。
+https://kotlinlang.org/docs/kotlin-brand-assets.html
+https://resources.jetbrains.com/storage/products/kotlin/docs/kotlin_logos.zip
+Kotlin 品牌素材的使用遵循 Kotlin Foundation 的 CC BY 4.0 与品牌指引。
+https://kotlinfoundation.org/guidelines/
+https://creativecommons.org/licenses/by/4.0/
+
+其余分组采用应用生成的字母标记。

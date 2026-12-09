@@ -1,17 +1,17 @@
 # SuperIsland（超级岛）
 
-面向 HyperOS 4 的 LSPosed 模块，提供超级岛解锁动画、应用锁动画和锁屏外观设置。
+面向 HyperOS 4 的 LSPosed 模块，为系统界面增加超级岛解锁动画、应用锁动画和锁屏外观设置。
 
 [下载与版本记录](https://github.com/Tiamo-wow/SuperIsland/releases) · [反馈问题](https://github.com/Tiamo-wow/SuperIsland/issues)
 
-本仓库用于发布 APK、更新说明和收集反馈，暂不提供模块源码。当前已发布 [0.6.2（Debug 预发布版）](https://github.com/Tiamo-wow/SuperIsland/releases/tag/v0.6.2)，请下载 Release 中的 `.apk` 附件。
+本仓库公开模块源码，当前版本 **0.7.0**，内部版本号 **12**。源码采用 MIT 许可，随包第三方内容保留各自许可。
 
 ## 功能
 
-- 人脸、指纹和凭据解锁的超级岛动画。
-- 应用锁超级岛显示，以及中岛与超级岛组合显示。
-- 超级岛宽度、图标位置和解锁后保留时长调节。
-- 锁屏 PIN 柔光玻璃键盘、滑动输入及壁纸模糊设置。
+- 人脸、指纹和凭据解锁动画，成功图案可选笑脸、对勾和动态光环三种。
+- 锁屏与应用锁支持仅超级岛、中岛与超级岛、仅中岛三种呈现方式。
+- 超级岛宽度、图标位置和解锁后保留时长调节，中岛大小 80%～140% 与经典/圆角锁头样式可调。
+- 锁屏 PIN 柔光玻璃键盘、滑动输入、数字密码界面布局（4 个可调参数与等比预览）及壁纸模糊设置。
 - 日志筛选与导出、主题切换和桌面图标开关。
 
 具体功能、已知问题和设备验证范围以对应版本的 Release 说明为准。
@@ -38,36 +38,35 @@
 
 更新前先阅读版本说明。若安装时提示签名不一致，通常需要记录设置后卸载旧包再安装；卸载会清除应用设置。
 
+## 从源码构建
+
+需要 JDK 21、Android SDK Platform 37、Build Tools 36 或更高版本，并能访问构建依赖仓库。
+
+```bash
+export JAVA_HOME=/path/to/jdk-21
+export ANDROID_HOME=/path/to/android-sdk
+./gradlew :app:assembleDebug
+```
+
+Windows 下使用 `gradlew.bat`。Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
+
+自行编译的 Debug APK 使用本机 Debug 签名，与官方 Release 附件签名不同，不能相互覆盖安装。
+
+## 关于解锁图案素材
+
+- 循环图案（`loop_face_ring`、`loop_fingerprint`）为项目自制矢量动画，随源码分发。
+- 扫描、成功、失败三套图案在运行时从设备自带的安全中心读取，不随源码或安装包分发；读取不可用时自动改用模块内置绘制图案，功能不受影响。
+
 ## 异常恢复
 
 出现异常时，先在 LSPosed 中禁用本模块，再重启相关进程或设备。不要同时启用处理相同行为的旧 DEX 补丁，以免重复修改系统界面行为。
 
-## 如何提交反馈
-
-遇到功能异常或有改进建议，可以通过 [Issues](https://github.com/Tiamo-wow/SuperIsland/issues) 提交。
-
-1. 登录 GitHub，先查看是否已有相同问题；已有的问题可以直接补充信息。
-2. 点击 [新建反馈](https://github.com/Tiamo-wow/SuperIsland/issues/new)，填写标题，例如“指纹解锁后超级岛未消失”。
-3. 描述问题并提交。反馈功能异常时，建议使用下面的格式：
-
-```text
-模块版本：
-手机型号：
-系统完整版本：
-LSPosed 名称及版本：
-
-问题现象：
-复现步骤：
-预期效果：
-出现频率：每次出现 / 偶尔出现
-```
-
-截图、录屏和日志有助于定位问题。日志可从模块的日志页导出，再作为附件上传；上传前请遮住账号、通知内容等个人信息。
-
-提交功能建议时，说明使用场景和希望达到的效果即可，不必填写完整的问题模板。
-
 ## 许可
 
-本仓库中的说明文档采用 [MIT 许可证](LICENSE)，Copyright (c) 2026 Tiamo-wow。
+本仓库源码采用 [MIT 许可证](LICENSE)，Copyright (c) 2026 Tiamo-wow。
 
-该文档许可不构成对 APK 整体的 MIT 授权，也不表示模块源码已公开。APK 中的第三方内容保留各自的许可声明。
+第三方内容保留各自许可：Gradle Wrapper 为 Apache-2.0，Kotlin 品牌图标为 CC BY 4.0，其余依赖遵循上游许可。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 反馈
+
+使用 [Issues](https://github.com/Tiamo-wow/SuperIsland/issues) 反馈问题，附模块版本、ROM 版本、复现步骤和必要的脱敏日志。系统界面挂接、设备安装和真实功能验收分别记录在版本说明中。
