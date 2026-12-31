@@ -27,6 +27,9 @@ final class FaceIslandLoopGlyphPainter {
     private Object progressTarget;
     private Method setProgress;
     private boolean failed;
+    /** 上一次实际下发给 Lottie 的进度与压暗值，用来跳过定格和同帧的重复反射调用。 */
+    private float lastProgress = Float.NaN;
+    private float lastDim = -1f;
 
     FaceIslandLoopGlyphPainter(float glyphRadius) {
         this.glyphRadius = glyphRadius;
@@ -35,11 +38,16 @@ final class FaceIslandLoopGlyphPainter {
     /** 按归一化进度绘制，dim>0 时整体压暗表示失败；解析失败返回 false。 */
     boolean draw(Canvas canvas, Context pluginContext, String resourceName, float progress, float dim) {
         if (!ensureDrawable(pluginContext, resourceName)) return false;
-        try {
-            setProgress.invoke(progressTarget, Math.max(0f, Math.min(1f, progress)));
-        } catch (Throwable error) {
-            failed = true;
-            return false;
+        float clamped = Math.max(0f, Math.min(1f, progress));
+        // 定格帧、同帧重绘都不需要再走一次反射分发。
+        if (Float.isNaN(lastProgress) || Math.abs(clamped - lastProgress) >= 1e-4f) {
+            try {
+                setProgress.invoke(progressTarget, clamped);
+                lastProgress = clamped;
+            } catch (Throwable error) {
+                failed = true;
+                return false;
+            }
         }
         drawable.setBounds(0, 0, Math.round(ASSET_SIZE), Math.round(ASSET_SIZE));
         float scale = glyphRadius / CONTENT_RADIUS;
@@ -47,7 +55,11 @@ final class FaceIslandLoopGlyphPainter {
         canvas.scale(scale, scale);
         canvas.translate(-ASSET_CENTER, -ASSET_CENTER);
         if (dim > 0.001f) {
-            dimPaint.setColorFilter(new ColorMatrixColorFilter(dimMatrix(dim)));
+            // 失败抖动期间 dim 每帧都在变，只有真的变化才重建 ColorFilter。
+            if (Math.abs(dim - lastDim) >= 1e-3f) {
+                dimPaint.setColorFilter(new ColorMatrixColorFilter(dimMatrix(dim)));
+                lastDim = dim;
+            }
             int layer = canvas.saveLayer(0f, 0f, ASSET_SIZE, ASSET_SIZE, dimPaint);
             drawable.draw(canvas);
             canvas.restoreToCount(layer);
@@ -75,6 +87,8 @@ final class FaceIslandLoopGlyphPainter {
         drawable = null;
         progressTarget = null;
         setProgress = null;
+        lastProgress = Float.NaN;
+        lastDim = -1f;
         try {
             Context context = moduleContext(pluginContext);
             View view = createLottieView(context, pluginPackageContext(pluginContext));
@@ -85,12 +99,13 @@ final class FaceIslandLoopGlyphPainter {
             if (value == null) value = buildDrawable(view.getClass().getClassLoader(), json, resourceName);
             if (!(value instanceof Drawable)) throw new IllegalStateException("drawable missing");
             drawable = (Drawable) value;
+            // 优先直接对 LottieDrawable 下发进度：少一层 View 包装与分发。
             try {
-                setProgress = view.getClass().getMethod("setProgress", float.class);
-                progressTarget = view;
-            } catch (NoSuchMethodException publicOnView) {
                 setProgress = drawable.getClass().getMethod("setProgress", float.class);
                 progressTarget = drawable;
+            } catch (NoSuchMethodException withNativeDrawable) {
+                setProgress = view.getClass().getMethod("setProgress", float.class);
+                progressTarget = view;
             }
             loadedResource = resourceName;
             return true;
@@ -104,7 +119,7 @@ final class FaceIslandLoopGlyphPainter {
     }
 
     /** getLottieDrawable() 在这版 Lottie 里不是公开方法，直接读实例字段。 */
-    private static Object drawableOf(View view) {
+    static Object drawableOf(View view) {
         for (Class<?> type = view.getClass(); type != null; type = type.getSuperclass()) {
             try {
                 java.lang.reflect.Field field = type.getDeclaredField("lottieDrawable");

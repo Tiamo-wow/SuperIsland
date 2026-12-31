@@ -408,6 +408,139 @@ class SettingsStore(context: Context) {
         syncRemote()
     }
 
+    /** 读取超级岛边框光影开关。 */
+    fun isBorderGlowSuperEnabled(): Boolean =
+        preferences.getBoolean(KEY_BORDER_GLOW_SUPER_ENABLED, false)
+
+    fun setBorderGlowSuperEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_BORDER_GLOW_SUPER_ENABLED, enabled).apply()
+        syncRemote()
+    }
+
+    /** 读取中岛边框光影开关。 */
+    fun isBorderGlowMiddleEnabled(): Boolean =
+        preferences.getBoolean(KEY_BORDER_GLOW_MIDDLE_ENABLED, false)
+
+    fun setBorderGlowMiddleEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_BORDER_GLOW_MIDDLE_ENABLED, enabled).apply()
+        syncRemote()
+    }
+
+    /** 读取展开大卡片边框光影开关。 */
+    fun isBorderGlowExpandedEnabled(): Boolean =
+        preferences.getBoolean(KEY_BORDER_GLOW_EXPANDED_ENABLED, false)
+
+    fun setBorderGlowExpandedEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_BORDER_GLOW_EXPANDED_ENABLED, enabled).apply()
+        syncRemote()
+    }
+
+    /** 读取顶部悬浮通知横幅光影开关。 */
+    fun isBorderGlowHeadsUpEnabled(): Boolean =
+        preferences.getBoolean(KEY_BORDER_GLOW_HEADSUP_ENABLED, false)
+
+    fun setBorderGlowHeadsUpEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KEY_BORDER_GLOW_HEADSUP_ENABLED, enabled).apply()
+        syncRemote()
+    }
+
+    /** 读取配色管理方式：统一管理或分开管理。 */
+    fun getBorderGlowColorMode(): String = BorderGlowConfig.normalizeMode(
+        preferences.getString(KEY_BORDER_GLOW_COLOR_MODE, BorderGlowConfig.MODE_UNIFIED),
+    )
+
+    /** 切换配色管理方式；首次切到分开管理时继承当前统一配置，之后分别保留各套样式。 */
+    fun setBorderGlowColorMode(mode: String) {
+        val normalized = BorderGlowConfig.normalizeMode(mode)
+        val editor = preferences.edit().putString(KEY_BORDER_GLOW_COLOR_MODE, normalized)
+        if (normalized == BorderGlowConfig.MODE_SEPARATE &&
+            !preferences.getBoolean(KEY_BORDER_GLOW_SEPARATE_INITIALIZED, false)
+        ) {
+            val currentUnified = getBorderGlowUnifiedStyle().serialize()
+            editor.putString(KEY_BORDER_GLOW_SUPER_STYLE, currentUnified)
+                .putString(KEY_BORDER_GLOW_EXPANDED_STYLE, currentUnified)
+                .putString(KEY_BORDER_GLOW_HEADSUP_STYLE, currentUnified)
+                .putString(KEY_BORDER_GLOW_MIDDLE_STYLE, currentUnified)
+                .putBoolean(KEY_BORDER_GLOW_SEPARATE_INITIALIZED, true)
+        }
+        editor.apply()
+        syncRemote()
+    }
+
+    fun getBorderGlowUnifiedStyle(): BorderGlowConfig.Style =
+        BorderGlowConfig.Style.parse(preferences.getString(KEY_BORDER_GLOW_UNIFIED_STYLE, null))
+
+    fun setBorderGlowUnifiedStyle(style: BorderGlowConfig.Style) {
+        preferences.edit().putString(KEY_BORDER_GLOW_UNIFIED_STYLE, style.serialize()).apply()
+        syncRemote()
+    }
+
+    private fun readBorderStyle(key: String): BorderGlowConfig.Style {
+        if (!preferences.contains(key)) {
+            return if (preferences.contains(KEY_BORDER_GLOW_UNIFIED_STYLE)) {
+                getBorderGlowUnifiedStyle()
+            } else {
+                BorderGlowConfig.Style.defaultStyle()
+            }
+        }
+        return BorderGlowConfig.Style.parse(preferences.getString(key, null))
+    }
+
+    private fun writeBorderStyle(key: String, style: BorderGlowConfig.Style) {
+        preferences.edit()
+            .putString(key, style.serialize())
+            .putBoolean(KEY_BORDER_GLOW_SEPARATE_INITIALIZED, true)
+            .apply()
+        syncRemote()
+    }
+
+    fun getBorderGlowSuperStyle(): BorderGlowConfig.Style = readBorderStyle(KEY_BORDER_GLOW_SUPER_STYLE)
+
+    fun setBorderGlowSuperStyle(style: BorderGlowConfig.Style) = writeBorderStyle(KEY_BORDER_GLOW_SUPER_STYLE, style)
+
+    fun getBorderGlowExpandedStyle(): BorderGlowConfig.Style = readBorderStyle(KEY_BORDER_GLOW_EXPANDED_STYLE)
+
+    fun setBorderGlowExpandedStyle(style: BorderGlowConfig.Style) = writeBorderStyle(KEY_BORDER_GLOW_EXPANDED_STYLE, style)
+
+    fun getBorderGlowHeadsUpStyle(): BorderGlowConfig.Style = readBorderStyle(KEY_BORDER_GLOW_HEADSUP_STYLE)
+
+    fun setBorderGlowHeadsUpStyle(style: BorderGlowConfig.Style) = writeBorderStyle(KEY_BORDER_GLOW_HEADSUP_STYLE, style)
+
+    fun getBorderGlowMiddleStyle(): BorderGlowConfig.Style = readBorderStyle(KEY_BORDER_GLOW_MIDDLE_STYLE)
+
+    fun setBorderGlowMiddleStyle(style: BorderGlowConfig.Style) = writeBorderStyle(KEY_BORDER_GLOW_MIDDLE_STYLE, style)
+
+    fun getBorderGlowSnapshot(): BorderGlowConfig.Snapshot = BorderGlowConfig.Snapshot(
+        isBorderGlowSuperEnabled(),
+        isBorderGlowExpandedEnabled(),
+        isBorderGlowHeadsUpEnabled(),
+        isBorderGlowMiddleEnabled(),
+        getBorderGlowColorMode(),
+        getBorderGlowUnifiedStyle(),
+        getBorderGlowSuperStyle(),
+        getBorderGlowExpandedStyle(),
+        getBorderGlowHeadsUpStyle(),
+        getBorderGlowMiddleStyle(),
+    )
+
+    fun resetBorderGlowSettings() {
+        val defaultStyle = BorderGlowConfig.Style.defaultStyle().serialize()
+        preferences.edit()
+            .putBoolean(KEY_BORDER_GLOW_SUPER_ENABLED, false)
+            .putBoolean(KEY_BORDER_GLOW_EXPANDED_ENABLED, false)
+            .putBoolean(KEY_BORDER_GLOW_HEADSUP_ENABLED, false)
+            .putBoolean(KEY_BORDER_GLOW_MIDDLE_ENABLED, false)
+            .putString(KEY_BORDER_GLOW_COLOR_MODE, BorderGlowConfig.MODE_UNIFIED)
+            .putString(KEY_BORDER_GLOW_UNIFIED_STYLE, defaultStyle)
+            .putString(KEY_BORDER_GLOW_SUPER_STYLE, defaultStyle)
+            .putString(KEY_BORDER_GLOW_EXPANDED_STYLE, defaultStyle)
+            .putString(KEY_BORDER_GLOW_HEADSUP_STYLE, defaultStyle)
+            .putString(KEY_BORDER_GLOW_MIDDLE_STYLE, defaultStyle)
+            .putBoolean(KEY_BORDER_GLOW_SEPARATE_INITIALIZED, false)
+            .apply()
+        syncRemote()
+    }
+
     /** 请求系统界面组件显示一次原生 face_recognition 诊断条目。 */
     fun requestNativeFacePreview(nowMs: Long = System.currentTimeMillis()) {
         val nextRequest = preferences.getLong(KEY_NATIVE_FACE_PREVIEW_REQUEST, 0L) + 1L
@@ -447,6 +580,17 @@ class SettingsStore(context: Context) {
             .putBoolean(KEY_AOD_FINGERPRINT_MIDDLE_ENABLED, false)
             .putString(KEY_MATERIAL_STYLE, MaterialStyle.DEFAULT)
             .putString(KEY_MATERIAL_BACKGROUND_MODE, MaterialBackgroundMode.DEFAULT)
+            .putBoolean(KEY_BORDER_GLOW_SUPER_ENABLED, false)
+            .putBoolean(KEY_BORDER_GLOW_EXPANDED_ENABLED, false)
+            .putBoolean(KEY_BORDER_GLOW_HEADSUP_ENABLED, false)
+            .putBoolean(KEY_BORDER_GLOW_MIDDLE_ENABLED, false)
+            .putString(KEY_BORDER_GLOW_COLOR_MODE, BorderGlowConfig.MODE_UNIFIED)
+            .putString(KEY_BORDER_GLOW_UNIFIED_STYLE, BorderGlowConfig.Style.defaultStyle().serialize())
+            .putString(KEY_BORDER_GLOW_SUPER_STYLE, BorderGlowConfig.Style.defaultStyle().serialize())
+            .putString(KEY_BORDER_GLOW_EXPANDED_STYLE, BorderGlowConfig.Style.defaultStyle().serialize())
+            .putString(KEY_BORDER_GLOW_HEADSUP_STYLE, BorderGlowConfig.Style.defaultStyle().serialize())
+            .putString(KEY_BORDER_GLOW_MIDDLE_STYLE, BorderGlowConfig.Style.defaultStyle().serialize())
+            .putBoolean(KEY_BORDER_GLOW_SEPARATE_INITIALIZED, false)
             .apply()
         syncRemote()
     }
@@ -499,6 +643,16 @@ class SettingsStore(context: Context) {
                 aodFingerprintMiddleEnabled = isAodFingerprintMiddleEnabled(),
                 materialStyle = getMaterialStyle(),
                 materialBackgroundMode = getMaterialBackgroundMode(),
+                borderGlowSuperEnabled = isBorderGlowSuperEnabled(),
+                borderGlowExpandedEnabled = isBorderGlowExpandedEnabled(),
+                borderGlowHeadsUpEnabled = isBorderGlowHeadsUpEnabled(),
+                borderGlowMiddleEnabled = isBorderGlowMiddleEnabled(),
+                borderGlowColorMode = getBorderGlowColorMode(),
+                borderGlowUnifiedStyle = getBorderGlowUnifiedStyle().serialize(),
+                borderGlowSuperStyle = getBorderGlowSuperStyle().serialize(),
+                borderGlowExpandedStyle = getBorderGlowExpandedStyle().serialize(),
+                borderGlowHeadsUpStyle = getBorderGlowHeadsUpStyle().serialize(),
+                borderGlowMiddleStyle = getBorderGlowMiddleStyle().serialize(),
                 nativeFacePreviewRequest = preferences.getLong(KEY_NATIVE_FACE_PREVIEW_REQUEST, 0L),
                 nativeFacePreviewUntilMs = preferences.getLong(KEY_NATIVE_FACE_PREVIEW_UNTIL_MS, 0L),
                 localFacePreviewRequest = preferences.getLong(KEY_LOCAL_FACE_PREVIEW_REQUEST, 0L),
@@ -545,6 +699,17 @@ class SettingsStore(context: Context) {
         const val KEY_AOD_FINGERPRINT_MIDDLE_ENABLED = "middle_only_aod_fingerprint_enabled"
         const val KEY_MATERIAL_STYLE = "island_material_style"
         const val KEY_MATERIAL_BACKGROUND_MODE = "island_material_background_mode"
+        const val KEY_BORDER_GLOW_SUPER_ENABLED = "border_glow_super_enabled"
+        const val KEY_BORDER_GLOW_EXPANDED_ENABLED = "border_glow_expanded_enabled"
+        const val KEY_BORDER_GLOW_HEADSUP_ENABLED = "border_glow_headsup_enabled"
+        const val KEY_BORDER_GLOW_MIDDLE_ENABLED = "border_glow_middle_enabled"
+        const val KEY_BORDER_GLOW_COLOR_MODE = "border_glow_color_mode"
+        const val KEY_BORDER_GLOW_UNIFIED_STYLE = "border_glow_unified_style"
+        const val KEY_BORDER_GLOW_SUPER_STYLE = "border_glow_super_style"
+        const val KEY_BORDER_GLOW_EXPANDED_STYLE = "border_glow_expanded_style"
+        const val KEY_BORDER_GLOW_HEADSUP_STYLE = "border_glow_headsup_style"
+        const val KEY_BORDER_GLOW_MIDDLE_STYLE = "border_glow_middle_style"
+        const val KEY_BORDER_GLOW_SEPARATE_INITIALIZED = "border_glow_separate_initialized"
         const val KEY_NATIVE_FACE_PREVIEW_REQUEST = "native_face_preview_request"
         const val KEY_NATIVE_FACE_PREVIEW_UNTIL_MS = "native_face_preview_until_ms"
         const val KEY_LOCAL_FACE_PREVIEW_REQUEST = "local_face_preview_request"

@@ -2,6 +2,7 @@ package com.leon.superisland.module;
 
 import android.content.SharedPreferences;
 
+import com.leon.superisland.settings.BorderGlowConfig;
 import com.leon.superisland.settings.FaceAnimationMode;
 import com.leon.superisland.settings.LockStyle;
 import com.leon.superisland.settings.LockscreenCollapseMode;
@@ -28,6 +29,16 @@ public final class RuntimeSettings {
     private static final String KEY_FACE_ANIMATION_MODE = "face_animation_mode";
     private static final String KEY_MATERIAL_STYLE = "island_material_style";
     private static final String KEY_MATERIAL_BACKGROUND_MODE = "island_material_background_mode";
+    private static final String KEY_BORDER_GLOW_SUPER_ENABLED = "border_glow_super_enabled";
+    private static final String KEY_BORDER_GLOW_EXPANDED_ENABLED = "border_glow_expanded_enabled";
+    private static final String KEY_BORDER_GLOW_HEADSUP_ENABLED = "border_glow_headsup_enabled";
+    private static final String KEY_BORDER_GLOW_MIDDLE_ENABLED = "border_glow_middle_enabled";
+    private static final String KEY_BORDER_GLOW_COLOR_MODE = "border_glow_color_mode";
+    private static final String KEY_BORDER_GLOW_UNIFIED_STYLE = "border_glow_unified_style";
+    private static final String KEY_BORDER_GLOW_SUPER_STYLE = "border_glow_super_style";
+    private static final String KEY_BORDER_GLOW_EXPANDED_STYLE = "border_glow_expanded_style";
+    private static final String KEY_BORDER_GLOW_HEADSUP_STYLE = "border_glow_headsup_style";
+    private static final String KEY_BORDER_GLOW_MIDDLE_STYLE = "border_glow_middle_style";
     private static final String KEY_NATIVE_FACE_PREVIEW_REQUEST = "native_face_preview_request";
     private static final String KEY_NATIVE_FACE_PREVIEW_UNTIL_MS = "native_face_preview_until_ms";
     private static final String KEY_LOCAL_FACE_PREVIEW_REQUEST = "local_face_preview_request";
@@ -279,6 +290,65 @@ public final class RuntimeSettings {
     public static String materialBackgroundMode() {
         return MaterialBackgroundMode.normalize(readString(
                 KEY_MATERIAL_BACKGROUND_MODE, MaterialBackgroundMode.DEFAULT));
+    }
+
+    /** 读取超级岛边框光影开关，依赖模块总开关。 */
+    public static boolean superBorderGlowEnabled() {
+        return moduleEnabled() && readBoolean(KEY_BORDER_GLOW_SUPER_ENABLED, false);
+    }
+
+    /** 读取展开大卡片边框光影开关，依赖模块总开关。 */
+    public static boolean expandedCardBorderGlowEnabled() {
+        return moduleEnabled() && readBoolean(KEY_BORDER_GLOW_EXPANDED_ENABLED, false);
+    }
+
+    /** 读取顶部悬浮通知横幅光影开关，依赖模块总开关。 */
+    public static boolean headsUpBorderGlowEnabled() {
+        return moduleEnabled() && readBoolean(KEY_BORDER_GLOW_HEADSUP_ENABLED, false);
+    }
+
+    /** 读取中岛边框光影开关，依赖模块总开关。 */
+    public static boolean middleBorderGlowEnabled() {
+        return moduleEnabled() && readBoolean(KEY_BORDER_GLOW_MIDDLE_ENABLED, false);
+    }
+
+    /** 一次读取完整边框光影配置，供渲染层高效缓存和按需刷新。 */
+    public static BorderGlowConfig.Snapshot borderGlowSnapshot() {
+        boolean superEnabled = superBorderGlowEnabled();
+        boolean expandedEnabled = expandedCardBorderGlowEnabled();
+        boolean headsUpEnabled = headsUpBorderGlowEnabled();
+        boolean middleEnabled = middleBorderGlowEnabled();
+        String colorMode = BorderGlowConfig.normalizeMode(readString(
+                KEY_BORDER_GLOW_COLOR_MODE, BorderGlowConfig.MODE_UNIFIED));
+        BorderGlowConfig.Style unified = BorderGlowConfig.Style.parse(
+                readString(KEY_BORDER_GLOW_UNIFIED_STYLE, null));
+        BorderGlowConfig.Style superStyle = readStyleOr(KEY_BORDER_GLOW_SUPER_STYLE, unified);
+        BorderGlowConfig.Style expandedStyle = readStyleOr(KEY_BORDER_GLOW_EXPANDED_STYLE, unified);
+        BorderGlowConfig.Style headsUpStyle = readStyleOr(KEY_BORDER_GLOW_HEADSUP_STYLE, unified);
+        BorderGlowConfig.Style middleStyle = readStyleOr(KEY_BORDER_GLOW_MIDDLE_STYLE, unified);
+        return new BorderGlowConfig.Snapshot(superEnabled, expandedEnabled, headsUpEnabled, middleEnabled,
+                colorMode, unified, superStyle, expandedStyle, headsUpStyle, middleStyle);
+    }
+
+    private static BorderGlowConfig.Style readStyleOr(String key, BorderGlowConfig.Style fallback) {
+        String raw = readString(key, null);
+        return raw == null ? fallback : BorderGlowConfig.Style.parse(raw);
+    }
+
+    public static BorderGlowConfig.Style superBorderGlowStyle() {
+        return borderGlowSnapshot().effectiveSuperStyle();
+    }
+
+    public static BorderGlowConfig.Style expandedCardBorderGlowStyle() {
+        return borderGlowSnapshot().effectiveExpandedCardStyle();
+    }
+
+    public static BorderGlowConfig.Style headsUpBorderGlowStyle() {
+        return borderGlowSnapshot().effectiveHeadsUpStyle();
+    }
+
+    public static BorderGlowConfig.Style middleBorderGlowStyle() {
+        return borderGlowSnapshot().effectiveMiddleStyle();
     }
 
     /** 返回设置页最近一次原生人脸中岛诊断请求的序号。 */

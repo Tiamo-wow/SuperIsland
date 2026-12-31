@@ -10,8 +10,10 @@ import android.graphics.ColorFilter;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.PixelFormat;
+import android.graphics.RectF;
 import android.os.Build;
 import android.os.SystemClock;
+import android.view.Choreographer;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
@@ -23,7 +25,9 @@ import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
+import com.leon.superisland.borderglow.IslandBorderGlowPainter;
 import com.leon.superisland.module.RuntimeSettings;
+import com.leon.superisland.settings.BorderGlowConfig;
 import com.leon.superisland.settings.MaterialStyle;
 
 import org.json.JSONArray;
@@ -91,12 +95,18 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
     private float loopDim;
     private boolean loopCompositionLoaded;
     private Runnable loopStepEndCallback;
-    private final Runnable loopTicker = new Runnable() {
-        @Override
-        public void run() {
-            tickLoop();
-        }
-    };
+    /** 逐帧反射入口只在装载素材时查一次，避免每帧 getMethod。 */
+    private Object loopProgressTarget;
+    private Method loopSetProgressMethod;
+    private Method loopGetProgressMethod;
+    private Method loopSetColorFilterMethod;
+    private float lastLoopProgress = Float.NaN;
+    private float lastLoopDim = -1f;
+    private long loopSettleDurationMs = LOOP_SETTLE_MS;
+    /** Choreographer 的 nanoTime 与 elapsedRealtime 的固定偏移，对齐后才能和超级岛同源。 */
+    private long loopClockOffsetMs;
+    private boolean loopTickerScheduled;
+    private final Choreographer.FrameCallback loopFrameCallback = this::onLoopFrame;
     private View lottie;
     private View retiringLottie;
     private View preparedSuccessLottie;
@@ -112,6 +122,14 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
     private final Context pluginContext;
     private final String materialStyle;
     private final String materialBackgroundMode;
+    private final boolean borderGlowEnabled;
+    private final BorderGlowConfig.Style borderGlowStyle;
+    private final IslandBorderGlowPainter borderGlowPainter;
+    private final View borderGlowBackView;
+    private final View borderGlowFrontView;
+    private final RectF borderGlowRect = new RectF();
+    private boolean borderGlowFlowScheduled;
+    private final Choreographer.FrameCallback borderGlowFlowCallback = this::onBorderGlowFlowFrame;
     private ViewTreeObserver.OnPreDrawListener materialReadyListener;
     private ViewTreeObserver entryCommitObserver;
     private Runnable entryCommitCallback;
@@ -155,6 +173,9 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         this.systemUiContext = systemUiContext;
         materialStyle = RuntimeSettings.materialStyle();
         materialBackgroundMode = RuntimeSettings.materialBackgroundMode();
+        borderGlowEnabled = RuntimeSettings.middleBorderGlowEnabled();
+        borderGlowStyle = borderGlowEnabled ? RuntimeSettings.middleBorderGlowStyle() : null;
+        borderGlowPainter = borderGlowEnabled ? new IslandBorderGlowPainter() : null;
         Context windowContext = getContext();
         float density = windowContext.getResources().getDisplayMetrics().density;
         pluginContext = windowContext.createPackageContext(
@@ -186,6 +207,13 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         materialView.setCornerRadius(entryDotSize / 2.0f);
         island.addView(materialView, new FrameLayout.LayoutParams(
                 entryDotSize, entryDotSize, Gravity.CENTER));
+        if (borderGlowEnabled) {
+            borderGlowBackView = new BorderGlowLayerView(windowContext, IslandBorderGlowPainter.MODE_OUTER_GLOW);
+            borderGlowFrontView = new BorderGlowLayerView(windowContext, IslandBorderGlowPainter.MODE_CRISP_RIM);
+        } else {
+            borderGlowBackView = null;
+            borderGlowFrontView = null;
+        }
         island.setElevation(geometry.shadowElevation);
         island.setOutlineProvider(new ViewOutlineProvider() {
             @Override
@@ -200,7 +228,15 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
                 entryDotSize, entryDotSize, Gravity.TOP | Gravity.LEFT);
         islandParams.leftMargin = shadowPadding + (faceSize - entryDotSize) / 2;
         islandParams.topMargin = geometry.dotTop;
+        if (borderGlowEnabled && borderGlowBackView != null) {
+            addView(borderGlowBackView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         addView(island, islandParams);
+        if (borderGlowEnabled && borderGlowFrontView != null) {
+            addView(borderGlowFrontView, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
 
         // 扫描层与结果层共用入口透明度，快速解锁时避免新旧层亮度跳变。
         faceAnimationLayer = new FrameLayout(windowContext);
@@ -318,7 +354,45 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         currentAnimationResource = resource;
         currentAnimationLooping = false;
         loopCompositionLoaded = true;
+        cacheLoopReflection();
         return true;
+    }
+
+    /**
+     * 把逐帧要用的反射入口缓存下来。
+     *
+     * <p>优先直接对 LottieDrawable 下发进度，退一层 View 包装；任何一层拿不到都回退到
+     * 原先的逐帧 findMethod，保证换 Lottie 版本时不会直接不再动。</p>
+     */
+    private void cacheLoopReflection() {
+        loopProgressTarget = null;
+        loopSetProgressMethod = null;
+        loopGetProgressMethod = null;
+        loopSetColorFilterMethod = null;
+        lastLoopProgress = Float.NaN;
+        lastLoopDim = -1f;
+        View target = lottie;
+        if (target == null) return;
+        Object drawable = FaceIslandLoopGlyphPainter.drawableOf(target);
+        if (drawable != null) {
+            try {
+                loopSetProgressMethod = drawable.getClass().getMethod("setProgress", float.class);
+                loopProgressTarget = drawable;
+                loopGetProgressMethod = findMethod(drawable.getClass(), "getProgress");
+            } catch (Throwable ignored) {
+                // 该版本没有 drawable 级别入口，继续尝试 View。
+            }
+        }
+        if (loopSetProgressMethod == null) {
+            try {
+                loopSetProgressMethod = target.getClass().getMethod("setProgress", float.class);
+                loopProgressTarget = target;
+                loopGetProgressMethod = findMethod(target.getClass(), "getProgress");
+            } catch (Throwable ignored) {
+                // 完全拿不到时保持 null，逐帧调用会退回 findMethod。
+            }
+        }
+        loopSetColorFilterMethod = findMethod(target.getClass(), "setColorFilter", ColorFilter.class);
     }
 
     private void applySnapshotStage(FaceIslandMiddleSnapshot snapshot) {
@@ -333,72 +407,98 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         if (loopOriginMs <= 0L) loopOriginMs = SystemClock.elapsedRealtime();
         loopState = LOOP_SCAN;
         loopStepEndCallback = null;
-        setProgress(lottie, loopPhase(SystemClock.elapsedRealtime()));
+        syncLoopClockOffset();
+        setLoopProgress(loopPhase(SystemClock.elapsedRealtime()));
         setDim(0f);
-        removeCallbacks(loopTicker);
-        postOnAnimation(loopTicker);
+        stopLoopTicker();
+        scheduleLoopTicker();
     }
 
     /** 定格在成功帧，不再重绘。 */
     private void freezeAtPeak() {
         if (!dynamicLoopGlyph || lottie == null) return;
         if (!ensureLoopComposition()) return;
-        removeCallbacks(loopTicker);
+        stopLoopTicker();
         loopState = LOOP_FROZEN;
         loopStepEndCallback = null;
-        setProgress(lottie, loopPeakProgress());
+        setLoopProgress(loopPeakProgress());
         setDim(0f);
     }
 
     private void freezeDimmed() {
         if (!dynamicLoopGlyph || lottie == null) return;
         if (!ensureLoopComposition()) return;
-        removeCallbacks(loopTicker);
+        stopLoopTicker();
         loopState = LOOP_FROZEN;
         loopStepEndCallback = null;
         setDim(1f);
     }
 
-    /** 成功后从当前相位减速吸附到成功帧；失败时停在当前帧并压暗。 */
+    /** 成功后从当前相位顺向吸附到成功帧；失败时停在当前帧并压暗。 */
     private void settleLoop(boolean success, Runnable onEnd) {
         if (!dynamicLoopGlyph || lottie == null || !ensureLoopComposition()) {
             if (onEnd != null) onEnd.run();
             return;
         }
-        loopFromProgress = Math.max(0f, animationProgress(lottie));
+        loopFromProgress = FaceIslandSuccessAsset.wrap01(loopCurrentProgress());
         loopToProgress = success ? loopPeakProgress() : loopFromProgress;
+        loopSettleDurationMs = success
+                ? FaceIslandSuccessAsset.settleDurationMs(loopFromProgress, loopToProgress)
+                : LOOP_DIM_MS;
         loopStepStartedAt = SystemClock.elapsedRealtime();
         loopState = success ? LOOP_SETTLE : LOOP_DIM;
         loopStepEndCallback = onEnd;
-        removeCallbacks(loopTicker);
-        postOnAnimation(loopTicker);
+        syncLoopClockOffset();
+        stopLoopTicker();
+        scheduleLoopTicker();
     }
 
-    private void tickLoop() {
+    /** 按 VSync 帧间隔推进，帧间隔不均匀时也不会跳步。 */
+    private void onLoopFrame(long frameTimeNanos) {
+        loopTickerScheduled = false;
+        tickLoop((frameTimeNanos / 1_000_000L) + loopClockOffsetMs);
+    }
+
+    private void scheduleLoopTicker() {
+        if (loopTickerScheduled) return;
+        loopTickerScheduled = true;
+        Choreographer.getInstance().postFrameCallback(loopFrameCallback);
+    }
+
+    private void stopLoopTicker() {
+        if (!loopTickerScheduled) return;
+        loopTickerScheduled = false;
+        Choreographer.getInstance().removeFrameCallback(loopFrameCallback);
+    }
+
+    /** nanoTime 与 elapsedRealtime 的偏移只在开始吸附时取一次，同一次动画内保持不变。 */
+    private void syncLoopClockOffset() {
+        loopClockOffsetMs = SystemClock.elapsedRealtime() - (System.nanoTime() / 1_000_000L);
+    }
+
+    private void tickLoop(long now) {
         View target = lottie;
         if (!dynamicLoopGlyph || target == null) return;
-        long now = SystemClock.elapsedRealtime();
         if (loopState == LOOP_SCAN) {
-            setProgress(target, loopPhase(now));
-            postOnAnimation(loopTicker);
+            setLoopProgress(loopPhase(now));
+            scheduleLoopTicker();
             return;
         }
         if (loopState != LOOP_SETTLE && loopState != LOOP_DIM) return;
         boolean settle = loopState == LOOP_SETTLE;
-        long duration = settle ? LOOP_SETTLE_MS : LOOP_DIM_MS;
-        float raw = Math.min(1f, (now - loopStepStartedAt) / (float) duration);
+        long duration = settle ? loopSettleDurationMs : LOOP_DIM_MS;
+        float raw = Math.min(1f, Math.max(0f, (now - loopStepStartedAt) / (float) duration));
         if (settle) {
-            float inverse = 1f - raw;
-            float eased = 1f - inverse * inverse * inverse;
-            setProgress(target, loopFromProgress + (loopToProgress - loopFromProgress) * eased);
+            setLoopProgress(FaceIslandSuccessAsset.settleProgress(
+                    loopFromProgress, loopToProgress, raw));
         } else {
             setDim(raw);
         }
         if (raw < 1f) {
-            postOnAnimation(loopTicker);
+            scheduleLoopTicker();
             return;
         }
-        if (settle) setProgress(target, loopToProgress);
+        if (settle) setLoopProgress(loopToProgress);
         else setDim(1f);
         loopState = LOOP_FROZEN;
         Runnable end = loopStepEndCallback;
@@ -416,6 +516,36 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         return ((now - loopOriginMs) % LOOP_CYCLE_MS) / (float) LOOP_CYCLE_MS;
     }
 
+    /** 优先走缓存的反射入口；缓存缺失时退回与原来一致的逐帧查找。 */
+    private void setLoopProgress(float progress) {
+        View target = lottie;
+        if (target == null) return;
+        float clamped = Math.max(0f, Math.min(1f, progress));
+        if (!Float.isNaN(lastLoopProgress) && Math.abs(clamped - lastLoopProgress) < 1e-4f) return;
+        lastLoopProgress = clamped;
+        if (loopSetProgressMethod != null && loopProgressTarget != null) {
+            try {
+                loopSetProgressMethod.invoke(loopProgressTarget, clamped);
+                return;
+            } catch (Throwable error) {
+                FaceIslandErrorLog.error("设置循环动画进度失败", error);
+            }
+        }
+        setProgress(target, clamped);
+    }
+
+    private float loopCurrentProgress() {
+        if (loopGetProgressMethod != null && loopProgressTarget != null) {
+            try {
+                Object value = loopGetProgressMethod.invoke(loopProgressTarget);
+                if (value instanceof Number) return ((Number) value).floatValue();
+            } catch (Throwable error) {
+                FaceIslandErrorLog.error("读取循环动画进度失败", error);
+            }
+        }
+        return animationProgress(lottie);
+    }
+
     private static void setProgress(View view, float progress) {
         try {
             Method method = findMethod(view.getClass(), "setProgress", float.class);
@@ -429,10 +559,15 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
     private void setDim(float dim) {
         View target = lottie;
         if (target == null) return;
+        float clamped = Math.max(0f, Math.min(1f, dim));
+        if (!Float.isNaN(lastLoopDim) && Math.abs(clamped - lastLoopDim) < 1e-3f) return;
+        lastLoopDim = clamped;
         try {
-            Method method = findMethod(target.getClass(), "setColorFilter", ColorFilter.class);
+            Method method = loopSetColorFilterMethod != null
+                    ? loopSetColorFilterMethod
+                    : findMethod(target.getClass(), "setColorFilter", ColorFilter.class);
             if (method == null) return;
-            method.invoke(target, dim <= 0.001f ? null : new ColorMatrixColorFilter(loopDimMatrix(dim)));
+            method.invoke(target, clamped <= 0.001f ? null : new ColorMatrixColorFilter(loopDimMatrix(clamped)));
         } catch (Throwable error) {
             FaceIslandErrorLog.error("设置循环动画暗化失败", error);
         }
@@ -481,7 +616,7 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
             return;
         }
         if (dynamicLoopGlyph) {
-            removeCallbacks(loopTicker);
+            stopLoopTicker();
             return;
         }
         try {
@@ -783,6 +918,9 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         middleTouch.disable();
         if (smileView != null) smileView.dispose();
         cancelBreathWait();
+        stopLoopTicker();
+        stopBorderGlowFlow();
+        loopStepEndCallback = null;
         removeCallbacksAndMessages();
         cancelEntryStart();
         exitGeneration++;
@@ -847,6 +985,13 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         postDelayed(entryTimeout, ENTRY_FIRST_FRAME_TIMEOUT_MS);
         applyMaterialBeforeDraw();
         if (lottie != null) lottie.setAlpha(1.0f);
+        syncBorderGlowFlow();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        stopBorderGlowFlow();
+        super.onDetachedFromWindow();
     }
 
     /** 首次有效布局完成后、绘制前应用本轮锁定的材质。 */
@@ -1073,6 +1218,8 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
                     lerp(startTop, faceTop, FaceIslandAppLockMotion.entryPosition(progress)));
             materialView.setAlpha(startAlpha + (1.0f - startAlpha) * progress);
             island.invalidateOutline();
+            invalidateMiddleBorderGlow();
+            syncBorderGlowFlow();
         });
         geometryAnimator.addListener(new Animator.AnimatorListener() {
             private boolean canceled;
@@ -1112,6 +1259,8 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         }
         cancelEntryStart();
         cancelBreathWait();
+        stopLoopTicker();
+        loopStepEndCallback = null;
         removeAnimatorListener();
         removeCallbacksAndMessages();
         if (smileView != null) smileView.pause();
@@ -1139,6 +1288,8 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
                     lerp(exitStartTop, geometry.dotTop, progress));
             materialView.setAlpha(startMaterialAlpha * FaceIslandAppLockMotion.exitMaterialAlpha(elapsed));
             island.invalidateOutline();
+            invalidateMiddleBorderGlow();
+            if (materialView.getAlpha() <= 0.01f) stopBorderGlowFlow();
             if (elapsed >= superStartAtMs) {
                 notifySuperStart("EXIT_SHRINK");
             }
@@ -1166,6 +1317,8 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         final long generation = exitGeneration;
         glyphEffect.setVisibility(0.0f);
         materialView.setAlpha(0.0f);
+        stopBorderGlowFlow();
+        invalidateMiddleBorderGlow();
         materialView.setVisibility(View.INVISIBLE);
         materialView.clearMaterial();
         island.setElevation(0.0f);
@@ -1405,11 +1558,13 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
             island.setLayoutParams(params);
         }
         currentGeometryWidth = width;
+        invalidateMiddleBorderGlow();
         if (!sizeChanged) return;
         float cornerRadius = geometry.cornerRadiusFor(width);
         islandCornerRadius = cornerRadius;
         middleTouch.setRadius(cornerRadius);
         island.invalidateOutline();
+        invalidateMiddleBorderGlow();
         materialView.setCornerRadius(cornerRadius);
         ViewGroup.LayoutParams materialParams = materialView.getLayoutParams();
         materialParams.width = width;
@@ -1431,6 +1586,80 @@ public final class FaceIslandAppLockStyleWindow extends FrameLayout {
         params.height = size;
         params.gravity = Gravity.CENTER;
         view.setLayoutParams(params);
+    }
+
+    private void invalidateMiddleBorderGlow() {
+        if (!borderGlowEnabled) return;
+        if (borderGlowBackView != null) borderGlowBackView.invalidate();
+        if (borderGlowFrontView != null) borderGlowFrontView.invalidate();
+    }
+
+    private void syncBorderGlowFlow() {
+        if (!borderGlowEnabled || borderGlowStyle == null || !borderGlowStyle.flowEnabled
+                || !attached || !isDisplayOn() || materialView.getAlpha() <= 0.01f) {
+            stopBorderGlowFlow();
+            return;
+        }
+        if (!borderGlowFlowScheduled) {
+            borderGlowFlowScheduled = true;
+            Choreographer.getInstance().postFrameCallback(borderGlowFlowCallback);
+        }
+    }
+
+    private void onBorderGlowFlowFrame(long frameTimeNanos) {
+        borderGlowFlowScheduled = false;
+        if (!borderGlowEnabled || borderGlowStyle == null || !borderGlowStyle.flowEnabled) return;
+        if (!attached || !isDisplayOn() || materialView.getAlpha() <= 0.01f) return;
+        invalidateMiddleBorderGlow();
+        if (borderGlowFlowScheduled) return;
+        borderGlowFlowScheduled = true;
+        Choreographer.getInstance().postFrameCallback(borderGlowFlowCallback);
+    }
+
+    private void stopBorderGlowFlow() {
+        if (!borderGlowFlowScheduled) return;
+        borderGlowFlowScheduled = false;
+        Choreographer.getInstance().removeFrameCallback(borderGlowFlowCallback);
+    }
+
+    private void drawMiddleBorderGlow(Canvas canvas, int mode) {
+        if (!borderGlowEnabled || borderGlowPainter == null || borderGlowStyle == null) return;
+        if (!attached || !isDisplayOn()) return;
+        float alpha = materialView.getAlpha();
+        int width = currentGeometryWidth;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) island.getLayoutParams();
+        if (alpha <= 0.005f || width <= 1 || lp == null) return;
+        float left = lp.leftMargin;
+        float top = lp.topMargin;
+        borderGlowRect.set(left, top, left + width, top + width);
+        float density = getResources().getDisplayMetrics().density;
+        float phaseDeg = borderGlowStyle.flowEnabled
+                ? IslandBorderGlowPainter.phaseDegrees(SystemClock.uptimeMillis())
+                : 0f;
+        if (mode == IslandBorderGlowPainter.MODE_OUTER_GLOW) {
+            borderGlowPainter.drawOuterGlow(canvas, borderGlowRect, islandCornerRadius,
+                    borderGlowStyle, phaseDeg, alpha, density);
+        } else {
+            borderGlowPainter.drawCrispRim(canvas, borderGlowRect, islandCornerRadius,
+                    borderGlowStyle, phaseDeg, alpha, density);
+        }
+    }
+
+    private final class BorderGlowLayerView extends View {
+        private final int mode;
+
+        BorderGlowLayerView(Context context, int mode) {
+            super(context);
+            this.mode = mode;
+            setClickable(false);
+            setFocusable(false);
+            setWillNotDraw(false);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            drawMiddleBorderGlow(canvas, mode);
+        }
     }
 
     private void cancelGeometryAnimator() {

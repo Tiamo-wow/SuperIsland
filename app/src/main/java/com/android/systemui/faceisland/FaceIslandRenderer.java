@@ -19,7 +19,6 @@ public final class FaceIslandRenderer extends View {
     private static final float LOCK_DRAW_SIZE_DP = 23.4f;
     private static final float RIGHT_GLYPH_RADIUS_DP = 9.2f;
     private static final long LOOP_CYCLE_MS = 1000L;
-    private static final long LOOP_SETTLE_MS = 280L;
     private static final float LOOP_SETTLE_PULSE = 0.06f;
     private static final long LOOP_DIM_MS = 160L;
     private static final float LOOP_FACE_PEAK = 23f / 60f;
@@ -194,8 +193,12 @@ public final class FaceIslandRenderer extends View {
                 return snapshot.fingerprint.progress < 1.0;
             }
             if (snapshot.successStartMs >= 0L && snapshot.nowMs >= snapshot.successStartMs) {
-                // 定格在成功帧后不再重绘。
-                return snapshot.nowMs - snapshot.successStartMs < LOOP_SETTLE_MS;
+                // 吸附时长按顺向弧长动态计算，落定后不再重绘。
+                boolean fingerprintSource = "FINGERPRINT".equals(snapshot.source);
+                float settlePeak = fingerprintSource ? LOOP_FINGERPRINT_PEAK : LOOP_FACE_PEAK;
+                float settleFrom = loopPhase(snapshot.scanStartMs, snapshot.successStartMs);
+                long settleMs = FaceIslandSuccessAsset.settleDurationMs(settleFrom, settlePeak);
+                return snapshot.nowMs - snapshot.successStartMs < settleMs;
             }
             return true;
         }
@@ -273,9 +276,11 @@ public final class FaceIslandRenderer extends View {
         }
         if (snapshot.successStartMs >= 0L && snapshot.nowMs >= snapshot.successStartMs) {
             float from = loopPhase(snapshot.scanStartMs, snapshot.successStartMs);
-            float settle = clamp01((snapshot.nowMs - snapshot.successStartMs) / (float) LOOP_SETTLE_MS);
+            long settleMs = FaceIslandSuccessAsset.settleDurationMs(from, peak);
+            float settle = clamp01((snapshot.nowMs - snapshot.successStartMs) / (float) settleMs);
+            // 顺向环绕到峰值，避免相位越过峰值时反向回拽。
             return loopGlyphPainter.draw(canvas, getContext(), resource,
-                    from + (peak - from) * easeOutCubic(settle), 0f);
+                    FaceIslandSuccessAsset.settleProgress(from, peak, settle), 0f);
         }
         if (snapshot.returnStartMs >= 0L) {
             float phase = loopPhase(snapshot.scanStartMs, snapshot.returnStartMs);
@@ -302,11 +307,6 @@ public final class FaceIslandRenderer extends View {
     private static float smoothstep(float t) {
         float clamped = clamp01(t);
         return clamped * clamped * (3f - 2f * clamped);
-    }
-
-    private static float easeOutCubic(float t) {
-        float inverse = 1f - t;
-        return 1f - inverse * inverse * inverse;
     }
 
     private static float clamp01(float value) {

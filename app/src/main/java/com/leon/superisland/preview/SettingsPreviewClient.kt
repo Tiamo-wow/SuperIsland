@@ -27,6 +27,18 @@ class SettingsPreviewClient(private val context: Context, private val view: Surf
     private var sent: PreviewConfiguration? = null
     private var sentReplay = -1
     private var updateScheduled = false
+    private var waitAttachAttempts = 0
+    private var readyDelivered = false
+    private var readyFallback: Runnable? = null
+    private var pendingConfig: PreviewConfiguration? = null
+    private var pendingWallpaper: ByteArray? = null
+    private var pendingReplay = 0
+    private val retryAttach = Runnable {
+        val config = pendingConfig
+        val wallpaper = pendingWallpaper
+        if (closed || config == null || wallpaper == null) return@Runnable
+        show(config, wallpaper, pendingReplay)
+    }
     private val touchRouter = PreviewTouchRouter()
     private var touchActive = false
     private var lastTouchX = 0f
@@ -63,10 +75,13 @@ class SettingsPreviewClient(private val context: Context, private val view: Surf
             }
             attached = true
             val openingRequest = requestId
+            readyDelivered = false
+            readyFallback?.let { main.removeCallbacks(it) }
             // 给客户端 Surface 的挂接事务留出合成时间，再启动整个抽屉。
-            view.postOnAnimation { view.postOnAnimation {
-                if (!closed && active && attached && requestId == openingRequest) onReady()
-            } }
+            view.postOnAnimation { view.postOnAnimation { deliverReady(openingRequest) } }
+            val fallback = Runnable { deliverReady(openingRequest) }
+            readyFallback = fallback
+            main.postDelayed(fallback, 120)
             sendUpdateIfNeeded()
         }
         if (data.getLong("revision") == revision) {
@@ -112,7 +127,28 @@ class SettingsPreviewClient(private val context: Context, private val view: Surf
             onFailure("当前系统版本不支持原生预览")
             return
         }
-        if (view.hostToken == null || view.width == 0 || view.height == 0) return
+        if (view.hostToken == null || view.width == 0 || view.height == 0) {
+            pendingConfig = configuration
+            pendingWallpaper = wallpaper
+            pendingReplay = replay
+            if (waitAttachAttempts == 0) status("正在准备预览视图…")
+            if (waitAttachAttempts < 20) {
+                waitAttachAttempts++
+                main.removeCallbacks(retryAttach)
+                main.postDelayed(retryAttach, 100)
+            } else {
+                pendingConfig = null
+                pendingWallpaper = null
+                waitAttachAttempts = 0
+                status("预览视图尚未就绪，请重试")
+                onFailure("预览视图尚未就绪，请重试")
+            }
+            return
+        }
+        pendingConfig = null
+        pendingWallpaper = null
+        waitAttachAttempts = 0
+        main.removeCallbacks(retryAttach)
         desired = configuration
         desiredReplay = replay
         if (active && hostToken == view.hostToken && surfaceWidth == view.width && surfaceHeight == view.height
@@ -214,6 +250,14 @@ class SettingsPreviewClient(private val context: Context, private val view: Surf
             android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f)
     }
 
+    private fun deliverReady(openingRequest: Long) {
+        if (readyDelivered) return
+        readyDelivered = true
+        readyFallback?.let { main.removeCallbacks(it) }
+        readyFallback = null
+        if (!closed && active && attached && requestId == openingRequest) onReady()
+    }
+
     private fun scheduleTimeout() {
         main.removeCallbacks(timeout)
         main.postDelayed(timeout, 5000)
@@ -229,6 +273,13 @@ class SettingsPreviewClient(private val context: Context, private val view: Surf
         sent = null
         sentReplay = -1
         sessionWallpaper = null
+        readyFallback?.let { main.removeCallbacks(it) }
+        readyFallback = null
+        readyDelivered = false
+        main.removeCallbacks(retryAttach)
+        pendingConfig = null
+        pendingWallpaper = null
+        waitAttachAttempts = 0
         main.removeCallbacks(timeout)
         main.removeCallbacks(keepAlive)
     }
@@ -239,6 +290,11 @@ class SettingsPreviewClient(private val context: Context, private val view: Surf
         cancelTouch()
         if (active) send(SettingsPreviewProtocol.CLOSE)
         closed = true
+        readyFallback = null
+        readyDelivered = false
+        pendingConfig = null
+        pendingWallpaper = null
+        waitAttachAttempts = 0
         view.removeCallbacks(updateFrame)
         updateScheduled = false
         main.removeCallbacksAndMessages(null)

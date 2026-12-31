@@ -14,7 +14,7 @@ import com.leon.superisland.ui.components.SettingsSwitch
 
 /** 集中管理共用外观，选择面板使用临时配置展示原生组件。 */
 @Composable
-fun AnimationAppearanceScreen(state: SettingsUiState, active: Boolean = true) {
+fun AnimationAppearanceScreen(state: SettingsUiState, active: Boolean = true, onBorderGlow: () -> Unit = {}) {
     var choosing by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(active) { if (!active) choosing = null }
     val values = state.values
@@ -29,6 +29,8 @@ fun AnimationAppearanceScreen(state: SettingsUiState, active: Boolean = true) {
     SettingsPage {
         SettingsNote("以下设置同时应用于锁屏和应用锁")
         PreferenceGroup {
+            SettingsLink("边框光影", value = values.borderGlowSummary(), summary = "自定义超级岛与中岛光影边框及流光效果", onClick = onBorderGlow)
+            SettingsDivider()
             definitions.entries.forEachIndexed { index, (key, definition) ->
                 if (index > 0) SettingsDivider()
                 val disabled = values.mode == FaceAnimationMode.SUPER_ONLY && key in listOf("material", "background")

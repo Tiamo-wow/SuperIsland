@@ -31,8 +31,8 @@ android {
         // 现代 LSPosed 服务库要求 Android 8.0（API 26），HyperOS 4 高于此版本。
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.7.0"
+        versionCode = 15
+        versionName = "0.7.3"
     }
 
     buildFeatures {

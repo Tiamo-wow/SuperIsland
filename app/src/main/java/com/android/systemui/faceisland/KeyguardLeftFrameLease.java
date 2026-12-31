@@ -26,6 +26,9 @@ public final class KeyguardLeftFrameLease {
     private boolean releasing;
     private boolean animationFrameReported;
     private long animationGeneration;
+    private final KeyguardLeftFadeMask fadeMask = new KeyguardLeftFadeMask();
+    private boolean fadeMode;
+    private boolean fadeRtl;
     private final List<TextState> texts = new ArrayList<>();
 
     private static final class TextState {
@@ -39,12 +42,21 @@ public final class KeyguardLeftFrameLease {
 
     /** 应用宽度上限；无法安全截断时返回 false。 */
     public boolean apply(View target, ViewGroup targetCarrier, int carrierTextId, int maxFrameWidth) {
-        return apply(target, targetCarrier, carrierTextId, maxFrameWidth, false, null, null, null);
+        return apply(target, targetCarrier, carrierTextId, maxFrameWidth, false, null, null, null, false);
     }
 
     /** 可在超级岛重新展开时从当前宽度平滑收窄。 */
     boolean apply(View target, ViewGroup targetCarrier, int carrierTextId, int maxFrameWidth, boolean animate,
                   ClassLoader loader, Object hideEase, Object showEase) {
+        return apply(target, targetCarrier, carrierTextId, maxFrameWidth, animate, loader, hideEase, showEase, false);
+    }
+
+    /** 可在超级岛重新展开时从当前宽度平滑收窄，支持 RTL 羽化方向。 */
+    boolean apply(View target, ViewGroup targetCarrier, int carrierTextId, int maxFrameWidth, boolean animate,
+                  ClassLoader loader, Object hideEase, Object showEase, boolean rtl) {
+        if (KeyguardLeftFadeMask.isSupported()) {
+            return applyFade(target, maxFrameWidth, animate, loader, hideEase, showEase, rtl);
+        }
         if (target != frame || targetCarrier != carrier || (frame != null && textId != carrierTextId)) {
             restore();
         }
@@ -92,10 +104,59 @@ public final class KeyguardLeftFrameLease {
         }
     }
 
+    /** 渐隐模式：不改 LayoutParams.width 与 ellipsize，只按可见宽度刷新 GPU 遮罩。 */
+    private boolean applyFade(View target, int maxFrameWidth, boolean animate,
+                              ClassLoader loader, Object hideEase, Object showEase, boolean rtl) {
+        if (target != frame) restore();
+        if (target == null || maxFrameWidth <= 0) return false;
+        try {
+            int measured = target.getWidth();
+            if (measured <= 0) return false;
+            fadeMode = true;
+            naturalWidth = measured;
+            fadeRtl = rtl;
+            if (frame == null) {
+                frame = target;
+                lastWidth = measured;
+            }
+            if (maxFrameWidth >= measured) {
+                if (animate && lastWidth < measured && ValueAnimator.areAnimatorsEnabled()) {
+                    animateWidth(measured, true, loader, showEase);
+                } else {
+                    restore();
+                }
+                return true;
+            }
+            if (animate && ValueAnimator.areAnimatorsEnabled()) {
+                Object ease = maxFrameWidth > lastWidth ? showEase : hideEase;
+                animateWidth(maxFrameWidth, false, loader, ease);
+            } else {
+                stopAnimation();
+                if (!writeWidth(maxFrameWidth)) {
+                    restore();
+                    return false;
+                }
+            }
+            return true;
+        } catch (RuntimeException ignored) {
+            restore();
+            return false;
+        }
+    }
+
     /** 收回完成后平滑恢复自然宽度，再归还原始布局和文字属性。 */
     void releaseAnimated(ClassLoader loader, Object showEase) {
         if (frame == null) return;
         try {
+            if (fadeMode) {
+                int natural = Math.max(naturalWidth, frame.getWidth());
+                if (lastWidth >= natural || !ValueAnimator.areAnimatorsEnabled()) {
+                    restore();
+                    return;
+                }
+                animateWidth(natural, true, loader, showEase);
+                return;
+            }
             ViewGroup.LayoutParams params = frame.getLayoutParams();
             if (params == null || params.width != lastWidth || !ValueAnimator.areAnimatorsEnabled()) {
                 restore();
@@ -176,6 +237,12 @@ public final class KeyguardLeftFrameLease {
 
     private boolean writeWidth(int width) {
         if (frame == null) return false;
+        if (fadeMode) {
+            int natural = Math.max(naturalWidth, frame.getWidth());
+            if (!fadeMask.apply(frame, natural, width, fadeRtl)) return false;
+            lastWidth = width;
+            return true;
+        }
         try {
             ViewGroup.LayoutParams params = frame.getLayoutParams();
             if (params == null || params.width != lastWidth) return false;
@@ -235,11 +302,14 @@ public final class KeyguardLeftFrameLease {
     /** 只归还仍由本管理器持有的属性，并释放引用。 */
     public void restore() {
         stopAnimation();
+        boolean wasFade = fadeMode;
+        fadeMode = false;
+        fadeMask.clear();
         View oldFrame = frame;
         frame = null;
         carrier = null;
         textId = 0;
-        if (oldFrame != null) {
+        if (!wasFade && oldFrame != null) {
             try {
                 ViewGroup.LayoutParams params = oldFrame.getLayoutParams();
                 if (params != null && params.width == lastWidth && params.width != originalWidth) {

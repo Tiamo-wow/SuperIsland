@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class FaceIslandController implements FaceIslandRenderOwner, FaceIslandMiddleOwner {
     static final String KEY = "face_island_unlock";
     static final String DEBUG_KEY = "face_island_debug_preview";
+    private static final long INITIAL_PUBLISH_OWNERSHIP_WINDOW_MS = 600L;
     private static final FaceIslandController INSTANCE = new FaceIslandController();
     final FaceIslandState state = new FaceIslandState();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -33,6 +34,8 @@ public final class FaceIslandController implements FaceIslandRenderOwner, FaceIs
     private final FaceIslandDisplaySelection displaySelection = new FaceIslandDisplaySelection();
     private final FaceIslandSuperVisibility superVisibility = new FaceIslandSuperVisibility();
     private final FaceIslandSuperVisibility initialResultVisibility = new FaceIslandSuperVisibility();
+    /** 熄屏进 AOD 时复用原生收起动画，结束后才移除条目。 */
+    private final FaceIslandSuperVisibility sleepVisibility = new FaceIslandSuperVisibility();
     private Object initialResultData;
     private long initialResultCycle = -1;
     private long initialResultRequest = -1;
@@ -206,6 +209,7 @@ public final class FaceIslandController implements FaceIslandRenderOwner, FaceIs
             if (owner != mediator) return;
             sleepRequested = false;
             localFaceAuth.cancelDetachedExit("WAKE_BEGIN");
+            sleepVisibility.flushPendingRemoval();
             cancelSleepExit();
             syncSystem(SystemClock.elapsedRealtime());
             updatePresentation(SystemClock.elapsedRealtime());
@@ -1358,6 +1362,7 @@ public final class FaceIslandController implements FaceIslandRenderOwner, FaceIs
         if (!decision.publish) return;
         if (blocked || now - lastPublishMs < 500) return;
         lastPublishMs = now;
+        sleepVisibility.flushPendingRemoval();
         if (data != null) removePublished();
         Object next = FaceIslandDataFactory.create(context, islandOwner.getClass().getClassLoader(),
                 activeKey, state.user, state.cycle, this, debugPreview);
@@ -1385,23 +1390,38 @@ public final class FaceIslandController implements FaceIslandRenderOwner, FaceIs
     }
 
     private void removePublished() {
+        removePublished(false);
+    }
+
+    /**
+     * 移除当前发布的超级岛条目。
+     *
+     * @param sleepHide 熄屏进 AOD 时为 true：先跑原生收起动画，结束后再 retire 并移除条目
+     */
+    private void removePublished(boolean sleepHide) {
         FaceIslandKeyguardStatusBar.restore();
         superVisibility.clear();
         clearInitialResultObservation();
         initialResultVisibility.clear();
         final Object old = publishedContent;
+        final Object oldReal = publishedReal;
+        final Object oldData = data;
+        final FaceIslandHostView oldHost = publishedHost;
         final String oldKey = publishedKey == null ? KEY : publishedKey;
         final boolean oldDebugPreview = DEBUG_KEY.equals(oldKey);
-        if (publishedHost != null) publishedHost.retire();
-        publishedHost = null;
         data = publishedContent = publishedReal = null;
         publishedKey = null;
+        publishedHost = null;
         entryState.clear();
         entryInvalidated = false;
-        if (old == null) return;
+        if (old == null) {
+            if (oldHost != null) oldHost.retire();
+            return;
+        }
 
         Runnable removal = new Runnable() {
             public void run() {
+                if (oldHost != null) oldHost.retire();
                 removing = true;
                 try { FaceIslandReflect.call(old, "removeDynamicIslandView", oldKey); }
                 catch (Exception error) {
@@ -1410,6 +1430,15 @@ public final class FaceIslandController implements FaceIslandRenderOwner, FaceIs
                 finally { removing = false; }
             }
         };
+        // 熄屏路径先走原生收起动画，期间保留内容层，结束后再统一 retire 并移除。
+        if (sleepHide && !oldDebugPreview && oldReal != null && oldData != null) {
+            try {
+                if (sleepVisibility.hideAndRemove(oldReal, oldData, removal)) return;
+            } catch (Throwable error) {
+                com.leon.superisland.module.RuntimeSettings.persistError("SuperIsland", "熄屏收起调用失败", error);
+            }
+        }
+        if (!sleepHide && oldHost != null) oldHost.retire();
         if (!oldDebugPreview && exitBridge != null) {
             try {
                 if (Boolean.TRUE.equals(exitBridge.getMethod("removeSourceWhenReady", long.class, Runnable.class)
@@ -1438,8 +1467,7 @@ public final class FaceIslandController implements FaceIslandRenderOwner, FaceIs
         localFaceHandoffReady = false;
         fingerprintHiddenForCycle = false;
         currentFaceRequest = null;
-        if (sleep) beginSleepExit();
-        else cancelSleepExit();
+        cancelSleepExit();
         state.end(reason);
         animationCoordinator.end();
         wakeEvents.clear();
@@ -1450,7 +1478,7 @@ public final class FaceIslandController implements FaceIslandRenderOwner, FaceIs
         observedAuth = observedDetect = false;
         removeNativeFace();
 
-        removePublished();
+        removePublished(sleep);
         invalidateRenderers();
     }
 
@@ -1463,7 +1491,7 @@ public final class FaceIslandController implements FaceIslandRenderOwner, FaceIs
             Class<?> bridge = Class.forName("miui.systemui.dynamicisland.faceisland.FaceIslandExitBridge",
                     true, publishedReal.getClass().getClassLoader());
             boolean created = Boolean.TRUE.equals(bridge.getMethod("begin", Context.class, Object.class,
-                    Object.class, long.class, long.class).invoke(null, context, publishedReal, data, token, 250L));
+                    Object.class, long.class, long.class).invoke(null, context, publishedReal, data, token, 180L));
             if (!created) {
 
                 return;
@@ -1528,12 +1556,28 @@ public final class FaceIslandController implements FaceIslandRenderOwner, FaceIs
         if (debugPreview || (displaySelection.superHidden() && !superVisibility.isHiding())) {
             return statusBarOwnership(false, "preview-or-hidden");
         }
-        if (data == null || publishedReal == null || !KEY.equals(publishedKey)) return statusBarOwnership(false, "no-managed-entry");
+        if (data == null || !KEY.equals(publishedKey)) return statusBarOwnership(false, "no-managed-entry");
+        Object real = publishedReal;
+        if (real == null && publishedContent != null) {
+            try { real = FaceIslandReflect.call(publishedContent, "real"); }
+            catch (Exception ignored) { real = publishedContent; }
+        }
+        long elapsedSincePublish = SystemClock.elapsedRealtime() - lastPublishMs;
+        boolean allowPending = !displaySelection.superHidden() && lastPublishMs > 0L
+                && elapsedSincePublish >= 0L && elapsedSincePublish <= INITIAL_PUBLISH_OWNERSHIP_WINDOW_MS;
+        if (real == null) {
+            return statusBarOwnership(allowPending, allowPending ? "initial-publish-pending" : "no-managed-entry");
+        }
         try {
-            Object window = FaceIslandReflect.call(publishedReal, "getView");
-            boolean requireVisible = !displaySelection.superHidden() && !superVisibility.isShowing();
-            boolean owned = KeyguardIslandOwnership.ownsCurrent(window, data, requireVisible);
-            return statusBarOwnership(owned, owned ? "current-managed-entry" : "other-or-hidden-entry");
+            Object window = FaceIslandReflect.call(real, "getView");
+            if (window == null) {
+                return statusBarOwnership(allowPending, allowPending ? "initial-window-pending" : "other-or-hidden-entry");
+            }
+            boolean requireVisible = !displaySelection.superHidden() && !superVisibility.isShowing() && !allowPending;
+            boolean owned = KeyguardIslandOwnership.ownsCurrent(window, data, requireVisible, allowPending);
+            return statusBarOwnership(owned, owned
+                    ? (allowPending ? "initial-managed-entry" : "current-managed-entry")
+                    : "other-or-hidden-entry");
         } catch (Exception error) {
             return statusBarOwnership(false, "lookup-" + error.getClass().getSimpleName());
         }

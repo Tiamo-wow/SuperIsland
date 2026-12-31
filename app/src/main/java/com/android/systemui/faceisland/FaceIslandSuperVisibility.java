@@ -22,6 +22,8 @@ final class FaceIslandSuperVisibility implements ViewTreeObserver.OnPreDrawListe
     private FaceIslandSuperGestureWindow gestureWindow;
     private boolean targetHidden, inFlight;
     private long generation, startedAt, watchdogMs;
+    /** 熄屏原生收起结束时才执行的条目移除，避免动画未播完就被抽掉。 */
+    private Runnable pendingRemoval;
     private final Object initialToken = new Object();
     private long initialGeneration, initialStartedAt, initialFrameGeneration;
     private ViewTreeObserver initialObserver;
@@ -64,6 +66,67 @@ final class FaceIslandSuperVisibility implements ViewTreeObserver.OnPreDrawListe
                     "error=" + error.getClass().getSimpleName());
             return false;
         }
+    }
+
+    /**
+     * 熄屏进 AOD 时复用原生收起动画，等动画结束或超时后再移除条目。
+     *
+     * <p>绑定失败返回 false，由调用方立刻同步移除，保证不会残留旧条目。</p>
+     */
+    boolean hideAndRemove(Object windowController, Object expectedData, Runnable onRemoved) {
+        if (windowController == null || expectedData == null || onRemoved == null) {
+            flushPendingRemoval();
+            return false;
+        }
+        flushPendingRemoval();
+        try {
+            Object window = FaceIslandReflect.call(windowController, "getView");
+            if (window == null) return false;
+            Object found = FaceIslandReflect.call(window, "getViewFromList", islandKey);
+            if (found != null && currentData(found) != expectedData) {
+                found = FaceIslandReflect.call(found, "getRealView");
+            }
+            if (!(found instanceof View) || currentData(found) != expectedData) return false;
+            View view = (View) found;
+            if (!view.isAttachedToWindow()) return false;
+            Object delegate = FaceIslandReflect.call(found, "getAnimatorDelegate");
+            if (delegate == null) return false;
+            data = expectedData;
+            content = view;
+            animator = delegate;
+            pendingRemoval = onRemoved;
+            targetHidden = true;
+            inFlight = true;
+            startedAt = SystemClock.uptimeMillis();
+            float scale = ValueAnimator.getDurationScale();
+            // 熄屏窗口很短，留足一个完整收起动画的看门狗，不无限等待。
+            watchdogMs = Math.round(650 * (Float.isFinite(scale) ? Math.max(1, scale) : 1));
+            long token = ++generation;
+            FaceIslandReflect.call(animator, "bigIslandToHiddenAnimation", content);
+            FaceIslandRuntimeTrace.nativeFaceBridge("SUPER_NATIVE_SLEEP_HIDE_START", null, null, null,
+                    "token=" + token);
+            main.postAtTime(() -> checkAnimation(token), this, SystemClock.uptimeMillis() + 32L);
+            return true;
+        } catch (Throwable error) {
+            pendingRemoval = null;
+            clear();
+            FaceIslandRuntimeTrace.nativeFaceBridge("SUPER_NATIVE_SLEEP_HIDE_ERROR", null, null, null,
+                    "error=" + error.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    /** 亮屏或新周期发布前冲刷挂起的移除，避免旧条目残留。 */
+    void flushPendingRemoval() {
+        Runnable removal = takePendingRemoval();
+        clear();
+        if (removal != null) removal.run();
+    }
+
+    private Runnable takePendingRemoval() {
+        Runnable removal = pendingRemoval;
+        pendingRemoval = null;
+        return removal;
     }
 
     /** 从登记时开始观察，避免结果末帧到来前错过原生动画。 */
@@ -229,7 +292,12 @@ final class FaceIslandSuperVisibility implements ViewTreeObserver.OnPreDrawListe
 
     private void checkAnimation(long token) {
         if (token != generation) return;
-        if (!ownsContent()) { clear(); return; }
+        if (!ownsContent()) {
+            Runnable removal = takePendingRemoval();
+            clear();
+            if (removal != null) removal.run();
+            return;
+        }
         try {
             long elapsed = SystemClock.uptimeMillis() - startedAt;
             boolean running = Boolean.TRUE.equals(FaceIslandReflect.call(animator, "isAnimating"));
@@ -237,23 +305,28 @@ final class FaceIslandSuperVisibility implements ViewTreeObserver.OnPreDrawListe
                 main.postAtTime(() -> checkAnimation(token), this, SystemClock.uptimeMillis() + 16L);
                 return;
             }
-            if (running) {
-                cancelNativeAnimation();
-                FaceIslandReflect.call(animator,
-                        targetHidden ? "bigIslandToHiddenNoAnimation" : "bigIslandChangedNoAnimation", content);
-            }
+            if (running) cancelNativeAnimation();
             inFlight = false;
             FaceIslandRuntimeTrace.nativeFaceBridge("SUPER_NATIVE_VISIBILITY_END", null, null, null,
                     "hidden=" + targetHidden + " elapsedMs=" + elapsed + " watchdog=" + running + " token=" + token);
+            Runnable removal = takePendingRemoval();
+            if (removal != null) {
+                // 熄屏路径直接移除条目，不再恢复原生大岛姿态。
+                clear();
+                removal.run();
+                return;
+            }
             if (!targetHidden) clear();
         } catch (Throwable error) {
+            Runnable removal = takePendingRemoval();
             release();
+            if (removal != null) removal.run();
         }
     }
 
     @Override public boolean onPreDraw() {
         if (!ownsContent()) clear();
-        else if (targetHidden && inFlight && nativeHideFrame != null && background != null) {
+        else if (inFlight && nativeHideFrame != null && background != null) {
             try {
                 int[] bounds = drawableBounds(background);
                 if (bounds.length == 4) nativeHideFrame.accept(bounds);

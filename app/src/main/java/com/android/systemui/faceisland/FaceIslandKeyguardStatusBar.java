@@ -56,7 +56,8 @@ public final class FaceIslandKeyguardStatusBar {
     public static void onNativeHideFrame(int[] bounds) {
         if (!installed || Looper.myLooper() != Looper.getMainLooper()) return;
         FaceIslandController controller = FaceIslandController.get();
-        if (!controller.isHidingLockscreenIsland() || !controller.ownsDisplayedLockscreenIsland()) {
+        if (!(controller.isHidingLockscreenIsland() || controller.isReopeningLockscreenIsland())
+                || !controller.ownsDisplayedLockscreenIsland()) {
             nativeHideRect = null;
             return;
         }
@@ -117,7 +118,9 @@ public final class FaceIslandKeyguardStatusBar {
             observe(owner);
             boolean displayed = FaceIslandController.get().ownsDisplayedLockscreenIsland();
             boolean hiding = displayed && FaceIslandController.get().isHidingLockscreenIsland();
-            if (!hiding) nativeHideRect = null;
+            boolean reopening = displayed && FaceIslandController.get().isReopeningLockscreenIsland();
+            boolean animatingBounds = hiding || reopening;
+            if (!animatingBounds) nativeHideRect = null;
             boolean hidden = !displayed && FaceIslandController.get().ownsHiddenLockscreenIsland();
             if (!(owner instanceof View) || !((View) owner).isShown() || (!displayed && !hidden)) {
                 restore();
@@ -138,7 +141,7 @@ public final class FaceIslandKeyguardStatusBar {
                 scope.keepVisible = true;
                 return scope;
             }
-            boolean nativeFrame = hiding && nativeHideRect != null;
+            boolean nativeFrame = animatingBounds && nativeHideRect != null;
             Rect rect = nativeFrame ? new Rect(nativeHideRect)
                     : suppliedRect instanceof Rect ? new Rect((Rect) suppliedRect) : islandRect(owner);
             if (rect == null || rect.isEmpty()) { restore(); return scope; }
@@ -148,9 +151,11 @@ public final class FaceIslandKeyguardStatusBar {
                 restore();
                 return scope;
             }
+            boolean rtl = isRtl(owner);
             scope.keepVisible = LEASE.apply(frame, carrier, textId, available,
-                    FaceIslandController.get().isReopeningLockscreenIsland(), owner.getClass().getClassLoader(),
-                    FaceIslandReflect.optionalField(owner, "hideStyle"), FaceIslandReflect.optionalField(owner, "showStyle"));
+                    !nativeFrame && reopening, owner.getClass().getClassLoader(),
+                    FaceIslandReflect.optionalField(owner, "hideStyle"), FaceIslandReflect.optionalField(owner, "showStyle"),
+                    rtl);
             if (!scope.keepVisible) restore();
             else if (!nativeFrame && lastLoggedWidth != available) {
                 lastLoggedWidth = available;
@@ -235,7 +240,8 @@ public final class FaceIslandKeyguardStatusBar {
     static void refresh() {
         if (!installed || Looper.myLooper() != Looper.getMainLooper()) return;
         boolean owned = FaceIslandController.get().ownsDisplayedLockscreenIsland();
-        if (!owned || !FaceIslandController.get().isHidingLockscreenIsland()) nativeHideRect = null;
+        if (!owned || (!FaceIslandController.get().isHidingLockscreenIsland()
+                && !FaceIslandController.get().isReopeningLockscreenIsland())) nativeHideRect = null;
         boolean hidden = !owned && FaceIslandController.get().ownsHiddenLockscreenIsland();
         Object owner = observedOwner.get();
         View side = view(FaceIslandReflect.optionalField(owner, "mKeyguardLeftSide"));

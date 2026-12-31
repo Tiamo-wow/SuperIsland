@@ -38,6 +38,7 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
     private final FaceIslandAppLockMaterialView material;
     private final FaceIslandMiddleFaceView smile;
     private final FaceIslandSettingsPreviewOwner owner;
+    private final FaceIslandSettingsPreviewBorderGlow borderGlow;
     private final FrameLayout middle;
     private final FrameLayout superIsland;
     private final View superArtwork;
@@ -78,7 +79,6 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
     private android.view.ViewTreeObserver.OnPreDrawListener readyListener;
 
     /** 与中岛窗口保持同一套 dynamicLoop 定格参数。 */
-    private static final long LOOP_SETTLE_MS = 280L;
     private static final long LOOP_DIM_MS = 160L;
     private static final float LOOP_FACE_PEAK = 23f / 60f;
     private static final float LOOP_FINGERPRINT_PEAK = 29f / 60f;
@@ -181,6 +181,7 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
         }
         middle.setVisibility(combined || middleOnly ? VISIBLE : GONE);
         setClipChildren(false);
+        borderGlow = new FaceIslandSettingsPreviewBorderGlow(this, middle, material, superIsland);
     }
 
     /** 预览阶段只检查能不能读到安全中心素材，不解析 JSON 结构。 */
@@ -222,6 +223,7 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        if (borderGlow != null) borderGlow.startIfNeeded();
         readyListener = () -> {
             if (getWidth() == 0 || getHeight() == 0) return true;
             getViewTreeObserver().removeOnPreDrawListener(readyListener);
@@ -270,6 +272,7 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
                 if (modeHandoff) {
                     middle.setVisibility(GONE);
                     superIsland.setAlpha(1f);
+                    borderGlow.invalidateAll();
                     owner.refreshRenderers();
                     return true;
                 }
@@ -301,6 +304,11 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
             return true;
         };
         getViewTreeObserver().addOnPreDrawListener(readyListener);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        if (borderGlow != null) borderGlow.stopFlow();
+        super.onDetachedFromWindow();
     }
 
     /** 仅中岛预览只收起自身，不创建或交接超级岛。 */
@@ -348,6 +356,7 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
             updateMiddleGeometry();
             material.setAlpha(FaceIslandAppLockMotion.exitMaterialAlpha(elapsed));
             middle.invalidateOutline();
+            borderGlow.invalidateAll();
             if (glyph != null) glyph.setAlpha(1f - FaceIslandAppLockMotion.glyphProgress(
                     Math.min(1f, elapsed / 130f), 130L));
             if (handoffSuper && elapsed >= FaceIslandAppLockMotion.LOCKSCREEN_SUPER_START_MS) {
@@ -436,6 +445,7 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
         middle.invalidateOutline();
         middle.setElevation(exitHandsOff && exitElapsed >= FaceIslandAppLockMotion.LOCKSCREEN_SUPER_START_MS
                 ? 0f : geometry.shadowElevation);
+        borderGlow.invalidateAll();
     }
 
     private void startScanning() {
@@ -681,6 +691,7 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
         superCorner = corner;
         superBackground.setCornerRadius(corner);
         superIsland.invalidateOutline();
+        borderGlow.invalidateAll();
     }
 
     private void freezeResource(float progress) {
@@ -708,22 +719,29 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
         }
     }
 
-    /** 从当前相位减速吸附到成功帧，落定后回调，避免成功瞬间硬跳一帧。 */
+    /** 从当前相位顺向减速吸附到成功帧，落定后回调，避免成功瞬间硬跳一帧。 */
     private void settleResource(float target, Runnable onEnd) {
         try { FaceIslandReflect.call(lottie, "pauseAnimation"); }
         catch (Throwable error) { FaceIslandErrorLog.error("预览吸附前暂停动画失败", error); }
-        final float from = currentProgress();
+        final float from = FaceIslandSuccessAsset.wrap01(currentProgress());
+        final float peak = FaceIslandSuccessAsset.wrap01(target);
+        final long settleMs = FaceIslandSuccessAsset.settleDurationMs(from, peak);
         final long start = SystemClock.elapsedRealtime();
         final Runnable[] step = new Runnable[1];
         step[0] = () -> {
             if (disposed) { if (onEnd != null) onEnd.run(); return; }
-            float t = Math.min(1f, (SystemClock.elapsedRealtime() - start) / (float) LOOP_SETTLE_MS);
-            float inverse = 1f - t;
-            setResourceProgress(from + (target - from) * (1f - inverse * inverse * inverse));
-            if (t < 1f) animation.postDelayed(step[0], 16L);
-            else { setResourceProgress(target); if (onEnd != null) onEnd.run(); }
+            float t = Math.min(1f, Math.max(0f, (SystemClock.elapsedRealtime() - start) / (float) settleMs));
+            setResourceProgress(FaceIslandSuccessAsset.settleProgress(from, peak, t));
+            if (t < 1f) schedulePreviewFrame(step[0]);
+            else { setResourceProgress(peak); if (onEnd != null) onEnd.run(); }
         };
         step[0].run();
+    }
+
+    /** 附着在窗口上时跟随 VSync，否则退回 16 ms 轮询保持原有行为。 */
+    private void schedulePreviewFrame(Runnable step) {
+        if (isAttachedToWindow()) postOnAnimation(step);
+        else animation.postDelayed(step, 16L);
     }
 
     /** 失败就地定格并压暗，保留色相。 */
@@ -736,7 +754,7 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
             if (disposed) { if (onEnd != null) onEnd.run(); return; }
             float t = Math.min(1f, (SystemClock.elapsedRealtime() - start) / (float) LOOP_DIM_MS);
             setResourceDim(t);
-            if (t < 1f) animation.postDelayed(step[0], 16L);
+            if (t < 1f) schedulePreviewFrame(step[0]);
             else if (onEnd != null) onEnd.run();
         };
         step[0].run();
@@ -883,6 +901,7 @@ final class FaceIslandSettingsPreviewScene extends FrameLayout {
         middle.animate().cancel();
         if (superIsland != null) superIsland.animate().cancel();
         material.clearMaterial();
+        if (borderGlow != null) borderGlow.dispose();
         if (smile != null) smile.dispose();
         if (lottie != null) {
             try { FaceIslandReflect.call(lottie, "cancelAnimation"); }

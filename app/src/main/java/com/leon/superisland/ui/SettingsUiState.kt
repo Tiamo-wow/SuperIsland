@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.leon.superisland.settings.AppThemeMode
+import com.leon.superisland.settings.BorderGlowConfig
 import com.leon.superisland.settings.SettingsStore
 import com.leon.superisland.settings.MiddleIslandSize
 import com.leon.superisland.diagnostics.DiagnosticLogStore
@@ -47,6 +48,7 @@ class SettingsUiState(val store: SettingsStore, private val diagnosticLogStore: 
         appHold = store.getAppLockExitHoldMs(), hideSuccess = store.isAppLockSuccessIslandHidden(),
         hideFingerprint = store.isFingerprintIslandHidden(), hideIcon = store.isLauncherIconHidden(),
         theme = store.getAppThemeMode(), middleScalePercent = store.getMiddleScalePercent(),
+        borderGlow = store.getBorderGlowSnapshot(),
     )
 }
 
@@ -65,7 +67,10 @@ data class ModuleUiSettings(
     val hideIcon: Boolean, val theme: AppThemeMode,
     val middleScalePercent: Int = MiddleIslandSize.DEFAULT_PERCENT,
     val lockscreenSuccessHoldMs: Long = 0L,
+    val borderGlow: BorderGlowConfig.Snapshot = BorderGlowConfig.Snapshot.defaultSnapshot(),
 ) {
+    fun borderGlowSummary(): String = borderGlow.summaryText()
+
     /** 日志只记录实际可调设置，排除租约和通信内部状态。 */
     fun diagnosticValues(): Map<String, Any> = mapOf(
         "模块总开关" to enabled, "锁屏动画" to lockscreen, "柔光玻璃键盘" to pinGlass, "滑动输入 PIN" to pinSwipe, "应用锁动画" to appLock,
@@ -81,5 +86,15 @@ data class ModuleUiSettings(
         "图标边距" to edge, "锁屏收起方式" to collapseMode, "桌面保留时长" to lockHold, "识别后保留时长" to lockscreenSuccessHoldMs, "应用锁保留时长" to appHold,
         "成功后隐藏" to hideSuccess, "指纹后隐藏" to hideFingerprint,
         "隐藏桌面图标" to hideIcon, "应用外观" to theme.title,
+        "超级岛边框光影" to borderGlow.superEnabled,
+        "展开大卡片边框光影" to borderGlow.expandedCardEnabled,
+        "悬浮通知边框光影" to borderGlow.headsUpEnabled,
+        "中岛边框光影" to borderGlow.middleEnabled,
+        "边框配色管理" to borderGlow.colorMode,
+        "边框统一样式" to borderGlow.unifiedStyle.serialize(),
+        "超级岛边框样式" to borderGlow.superStyle.serialize(),
+        "展开卡片边框样式" to borderGlow.expandedCardStyle.serialize(),
+        "悬浮通知边框样式" to borderGlow.headsUpStyle.serialize(),
+        "中岛边框样式" to borderGlow.middleStyle.serialize(),
     )
 }

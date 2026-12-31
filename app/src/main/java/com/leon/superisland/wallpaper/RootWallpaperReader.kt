@@ -45,7 +45,7 @@ object RootWallpaperReader {
             runCatching { process.errorStream.use { it.copyTo(java.io.OutputStream.nullOutputStream()) } }
         }
         try {
-            if (!process.waitFor(12, TimeUnit.SECONDS)) return@runCatching fallback(context, minimumHeightDp)
+            if (!process.waitFor(3, TimeUnit.SECONDS)) return@runCatching fallback(context, minimumHeightDp)
             reader.join(1500)
             check(!reader.isAlive) { "壁纸读取尚未完成" }
             readError?.let { throw it }

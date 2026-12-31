@@ -4,6 +4,7 @@ import com.android.systemui.faceisland.FaceIslandHooks;
 import com.android.systemui.faceisland.FaceIslandLottieListener;
 import com.android.systemui.faceisland.FaceIslandPluginFaceFilter;
 import com.android.systemui.faceisland.FaceIslandRuntimeTrace;
+import com.android.systemui.faceisland.HeadsUpNotificationBorderGlowController;
 import com.leon.superisland.compatibility.RuntimeCompatibilityChecker;
 
 import java.lang.reflect.Constructor;
@@ -17,6 +18,7 @@ import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 
 import miui.systemui.dynamicisland.faceisland.FaceIslandTemplateBridge;
+import miui.systemui.dynamicisland.faceisland.SuperIslandBorderGlowController;
 
 /** 注册首批低风险运行时挂接，原方法行为始终保留。 */
 final class HookRegistrar {
@@ -160,6 +162,35 @@ final class HookRegistrar {
         KeyguardStatusBarHookRegistrar.register(module, loader);
         registerPromptIconTraceHooks(module, loader);
         registerPluginLoaderHooks(module, loader);
+        registerHeadsUpBorderGlowHooks(module, loader);
+    }
+
+    private static void registerHeadsUpBorderGlowHooks(XposedModule module, ClassLoader loader) {
+        Class<?> bgView = findClass(loader,
+                "com.android.systemui.statusbar.notification.row.NotificationBackgroundView");
+        if (bgView == null) {
+            RuntimeSettings.persistError(TAG, "未找到通知背景视图类，跳过悬浮通知光影挂接", null);
+            return;
+        }
+        hookMethod(
+                module,
+                bgView,
+                "onDraw",
+                1,
+                "systemui.headsup-border-glow-ondraw",
+                chain -> {
+                    Object result = chain.proceed();
+                    if (isModuleEnabled()) {
+                        Object view = chain.getThisObject();
+                        Object[] args = chain.getArgs().toArray(new Object[0]);
+                        safe(() -> HeadsUpNotificationBorderGlowController.afterOnDraw(
+                                view, args.length > 0 ? args[0] : null));
+                    } else {
+                        Object view = chain.getThisObject();
+                        safeUnconditionally(() -> HeadsUpNotificationBorderGlowController.onModuleDisabled(view));
+                    }
+                    return result;
+                });
     }
 
     /** 在 SystemUI 动态加载系统界面组件后，使用组件自己的类加载器注册插件挂接。 */
@@ -392,6 +423,74 @@ final class HookRegistrar {
                 });
         registerPluginWidthHooks(module, loader);
         registerPluginLifecycleHooks(module, loader);
+        registerPluginBorderGlowHooks(module, loader);
+    }
+
+    private static void registerPluginBorderGlowHooks(XposedModule module, ClassLoader loader) {
+        Class<?> backgroundView = findClass(loader,
+                "miui.systemui.dynamicisland.DynamicIslandBackgroundView");
+        if (backgroundView == null) {
+            RuntimeSettings.persistInfo(TAG, "未找到超级岛背景视图类，跳过全局边框光影挂接");
+            return;
+        }
+        hookMethod(
+                module,
+                backgroundView,
+                "onDraw",
+                1,
+                "plugin.border-glow-ondraw",
+                chain -> {
+                    Object result = chain.proceed();
+                    if (isModuleEnabled()) {
+                        Object view = chain.getThisObject();
+                        Object[] args = chain.getArgs().toArray(new Object[0]);
+                        safe(() -> SuperIslandBorderGlowController.afterOnDraw(
+                                view, args.length > 0 ? args[0] : null));
+                    } else {
+                        Object view = chain.getThisObject();
+                        safeUnconditionally(() -> SuperIslandBorderGlowController.onModuleDisabled(view));
+                    }
+                    return result;
+                });
+        hookMethod(
+                module,
+                backgroundView,
+                "setVisibility",
+                1,
+                "plugin.border-glow-visibility",
+                chain -> {
+                    Object result = chain.proceed();
+                    Object[] args = chain.getArgs().toArray(new Object[0]);
+                    boolean visible = number(args, 0, android.view.View.VISIBLE) == android.view.View.VISIBLE;
+                    if (isModuleEnabled()) {
+                        Object view = chain.getThisObject();
+                        safe(() -> SuperIslandBorderGlowController.afterVisibilityChanged(view, visible));
+                    } else {
+                        Object view = chain.getThisObject();
+                        safeUnconditionally(() -> SuperIslandBorderGlowController.onModuleDisabled(view));
+                    }
+                    return result;
+                });
+        hookMethod(
+                module,
+                backgroundView,
+                "alphaAnimation",
+                1,
+                "plugin.border-glow-alpha",
+                chain -> {
+                    Object result = chain.proceed();
+                    Object[] args = chain.getArgs().toArray(new Object[0]);
+                    float alpha = args.length > 0 && args[0] instanceof Number
+                            ? ((Number) args[0]).floatValue() : 1f;
+                    if (isModuleEnabled()) {
+                        Object view = chain.getThisObject();
+                        safe(() -> SuperIslandBorderGlowController.afterAlphaChanged(view, alpha));
+                    } else {
+                        Object view = chain.getThisObject();
+                        safeUnconditionally(() -> SuperIslandBorderGlowController.onModuleDisabled(view));
+                    }
+                    return result;
+                });
     }
 
     private static void registerPluginWidthHooks(XposedModule module, ClassLoader loader) {

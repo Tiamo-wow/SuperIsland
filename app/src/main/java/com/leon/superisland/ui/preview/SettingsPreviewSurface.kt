@@ -5,6 +5,9 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewOutlineProvider
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -26,6 +30,7 @@ import com.leon.superisland.ui.components.SketchIcon
 import com.leon.superisland.wallpaper.PreviewWallpaper
 import com.leon.superisland.wallpaper.RootWallpaperReader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -44,10 +49,36 @@ fun SettingsPreviewSurface(configuration: PreviewConfiguration, replay: Int, act
     var phase by remember { mutableStateOf("识别中") }
     var wallpaper by remember { mutableStateOf<PreviewWallpaper?>(null) }
     var client by remember { mutableStateOf<SettingsPreviewClient?>(null) }
+    var showLoadingHint by remember { mutableStateOf(false) }
+    val coverAlpha by animateFloatAsState(
+        targetValue = if (overlayState.ready) 0f else 1f,
+        animationSpec = tween(180),
+        label = "预览过渡遮罩",
+    )
+    LaunchedEffect(overlayState.ready, overlayState.error) {
+        if (overlayState.ready || overlayState.error != null) {
+            showLoadingHint = false
+        } else {
+            showLoadingHint = false
+            delay(450)
+            showLoadingHint = true
+        }
+    }
     val latestConfiguration by rememberUpdatedState(configuration)
     val latestReplay by rememberUpdatedState(replay)
     val latestActive by rememberUpdatedState(active)
-    SideEffect { overlayState.retry = { readAttempt++ } }
+    fun retryPreview() {
+        if (!active) return
+        overlayState.error = null
+        val currentClient = client
+        val currentWallpaper = wallpaper
+        if (currentClient == null || (currentWallpaper == null && !readingWallpaper)) {
+            readAttempt++
+        } else if (currentWallpaper != null) {
+            currentClient.retry(configuration, currentWallpaper.bytes, replay)
+        }
+    }
+    SideEffect { overlayState.retry = { retryPreview() } }
     LaunchedEffect(readAttempt) {
         readingWallpaper = true
         status = "正在读取当前壁纸…"
@@ -73,7 +104,7 @@ fun SettingsPreviewSurface(configuration: PreviewConfiguration, replay: Int, act
         } else {
             Modifier.fillMaxWidth().aspectRatio(metrics.widthPixels.toFloat() / (metrics.heightPixels / 2f))
         }
-        Box(previewModifier.clip(RoundedCornerShape(20.dp))) {
+        Box(previewModifier.clip(RoundedCornerShape(20.dp)).background(MiuixTheme.colorScheme.surfaceContainer)) {
         AndroidView(modifier = Modifier.matchParentSize(), factory = { viewContext ->
             SurfaceView(viewContext).apply {
                 // 首帧提交前保持窗口内容可见，避免空 Surface 显示为黑色。
@@ -102,10 +133,63 @@ fun SettingsPreviewSurface(configuration: PreviewConfiguration, replay: Int, act
                 })
             }
         })
-        if (wallpaper?.isFallback == true) {
+        if (overlayState.ready && wallpaper?.isFallback == true) {
             Text("授予 Root 权限后，重新打开预览可尝试显示当前壁纸。",
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                 style = MiuixTheme.textStyles.footnote2, color = Color.White, textAlign = TextAlign.Center)
+        }
+        if (!overlayState.ready && coverAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = coverAlpha }
+                    .background(MiuixTheme.colorScheme.surfaceContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                val errorMessage = overlayState.error
+                if (errorMessage != null) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "预览加载失败",
+                            style = MiuixTheme.textStyles.subtitle,
+                            color = MiuixTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                        )
+                        Text(
+                            errorMessage,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            textAlign = TextAlign.Center,
+                        )
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MiuixTheme.colorScheme.primaryContainer)
+                                .clickable(role = Role.Button) { retryPreview() }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "重试",
+                                style = MiuixTheme.textStyles.body1,
+                                color = MiuixTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                } else if (showLoadingHint) {
+                    Text(
+                        status,
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        style = MiuixTheme.textStyles.subtitle,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
         }
         overlay()
         }
@@ -121,16 +205,16 @@ fun SettingsPreviewSurface(configuration: PreviewConfiguration, replay: Int, act
             (listOf(label) + hints).joinToString(" · ")
         } else status, Modifier.weight(1f),
             style = MiuixTheme.textStyles.footnote2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        val isReplaying = connected && overlayState.ready && wallpaper != null && !readingWallpaper
         Row(Modifier.clickable(role = Role.Button) {
             if (active) {
-                if (wallpaper == null && !readingWallpaper) readAttempt++
-                else if (!connected) { wallpaper?.let { client?.retry(configuration, it.bytes, replay) } }
-                else onReplay()
+                if (isReplaying) onReplay()
+                else retryPreview()
             }
         }.padding(start = 9.dp, top = 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
             SketchIcon(MiuixIcons.Refresh, modifier = Modifier.size(13.dp), tintPrimary = true)
-            Text(if ((wallpaper == null && !readingWallpaper) || !connected && !readingWallpaper) "重试" else "重播",
+            Text(if (isReplaying) "重播" else "重试",
                 color = MiuixTheme.colorScheme.primary, fontSize = 12.sp)
         }
     }

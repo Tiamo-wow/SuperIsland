@@ -106,6 +106,16 @@ object RemoteSettingsBridge {
                 .putBoolean(SettingsStore.KEY_AOD_FINGERPRINT_MIDDLE_ENABLED, snapshot.aodFingerprintMiddleEnabled)
                 .putString(SettingsStore.KEY_MATERIAL_STYLE, snapshot.materialStyle)
                 .putString(SettingsStore.KEY_MATERIAL_BACKGROUND_MODE, snapshot.materialBackgroundMode)
+                .putBoolean(SettingsStore.KEY_BORDER_GLOW_SUPER_ENABLED, snapshot.borderGlowSuperEnabled)
+                .putBoolean(SettingsStore.KEY_BORDER_GLOW_EXPANDED_ENABLED, snapshot.borderGlowExpandedEnabled)
+                .putBoolean(SettingsStore.KEY_BORDER_GLOW_HEADSUP_ENABLED, snapshot.borderGlowHeadsUpEnabled)
+                .putBoolean(SettingsStore.KEY_BORDER_GLOW_MIDDLE_ENABLED, snapshot.borderGlowMiddleEnabled)
+                .putString(SettingsStore.KEY_BORDER_GLOW_COLOR_MODE, snapshot.borderGlowColorMode)
+                .putString(SettingsStore.KEY_BORDER_GLOW_UNIFIED_STYLE, snapshot.borderGlowUnifiedStyle)
+                .putString(SettingsStore.KEY_BORDER_GLOW_SUPER_STYLE, snapshot.borderGlowSuperStyle)
+                .putString(SettingsStore.KEY_BORDER_GLOW_EXPANDED_STYLE, snapshot.borderGlowExpandedStyle)
+                .putString(SettingsStore.KEY_BORDER_GLOW_HEADSUP_STYLE, snapshot.borderGlowHeadsUpStyle)
+                .putString(SettingsStore.KEY_BORDER_GLOW_MIDDLE_STYLE, snapshot.borderGlowMiddleStyle)
                 .putLong(
                     SettingsStore.KEY_NATIVE_FACE_PREVIEW_REQUEST,
                     snapshot.nativeFacePreviewRequest,
@@ -164,6 +174,16 @@ object RemoteSettingsBridge {
         val aodFingerprintMiddleEnabled: Boolean,
         val materialStyle: String,
         val materialBackgroundMode: String,
+        val borderGlowSuperEnabled: Boolean = false,
+        val borderGlowExpandedEnabled: Boolean = false,
+        val borderGlowHeadsUpEnabled: Boolean = false,
+        val borderGlowMiddleEnabled: Boolean = false,
+        val borderGlowColorMode: String = BorderGlowConfig.MODE_UNIFIED,
+        val borderGlowUnifiedStyle: String = BorderGlowConfig.Style.defaultStyle().serialize(),
+        val borderGlowSuperStyle: String = BorderGlowConfig.Style.defaultStyle().serialize(),
+        val borderGlowExpandedStyle: String = BorderGlowConfig.Style.defaultStyle().serialize(),
+        val borderGlowHeadsUpStyle: String = BorderGlowConfig.Style.defaultStyle().serialize(),
+        val borderGlowMiddleStyle: String = BorderGlowConfig.Style.defaultStyle().serialize(),
         val nativeFacePreviewRequest: Long,
         val nativeFacePreviewUntilMs: Long,
         val localFacePreviewRequest: Long,

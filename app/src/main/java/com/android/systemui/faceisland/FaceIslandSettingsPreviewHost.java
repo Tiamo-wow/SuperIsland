@@ -47,8 +47,9 @@ final class FaceIslandSettingsPreviewHost {
                 @Override public void onReceive(Context ignored, Intent intent) {
                     int uid = getSentFromUid();
                     try {
+                        int moduleUid = receiverContext.getPackageManager().getPackageUid(SettingsPreviewProtocol.MODULE, 0);
                         if (!SettingsPreviewProtocol.MODULE.equals(getSentFromPackage())
-                                || receiverContext.getPackageManager().getPackageUid(SettingsPreviewProtocol.MODULE, 0) != uid) return;
+                                || uid < 0 || moduleUid < 0 || (uid % 100000) != (moduleUid % 100000)) return;
                         handle(uid, intent.getExtras());
                     } catch (Throwable error) {
                         RuntimeSettings.persistError("SuperIslandPreview", "预览创建失败", error);

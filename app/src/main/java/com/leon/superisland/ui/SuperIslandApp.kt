@@ -170,7 +170,7 @@ fun SuperIslandApp(state: SettingsUiState, diagnosticLogStore: DiagnosticLogStor
         if (destination == AppDestination.LOGS && state.values.logs) refreshLogs()
     }
     LaunchedEffect(availability.canConfigure, state.values.enabled) {
-        if ((!availability.canConfigure || !state.values.enabled) && destination in listOf(AppDestination.LOCKSCREEN, AppDestination.APP_LOCK, AppDestination.APPEARANCE, AppDestination.PIN_LAYOUT)) {
+        if ((!availability.canConfigure || !state.values.enabled) && destination in listOf(AppDestination.LOCKSCREEN, AppDestination.APP_LOCK, AppDestination.APPEARANCE, AppDestination.BORDER_GLOW, AppDestination.PIN_LAYOUT)) {
             destinationName = AppDestination.OVERVIEW.name
             history = emptyList()
         }
@@ -219,7 +219,8 @@ fun SuperIslandApp(state: SettingsUiState, diagnosticLogStore: DiagnosticLogStor
                                     onPinLayout = { navigate(AppDestination.PIN_LAYOUT) })
                                 AppDestination.PIN_LAYOUT -> PinLayoutScreen(state, active)
                                 AppDestination.APP_LOCK -> AppLockScreen(state) { navigate(AppDestination.APPEARANCE) }
-                                AppDestination.APPEARANCE -> AnimationAppearanceScreen(state, active)
+                                AppDestination.APPEARANCE -> AnimationAppearanceScreen(state, active, onBorderGlow = { navigate(AppDestination.BORDER_GLOW) })
+                                AppDestination.BORDER_GLOW -> BorderGlowScreen(state, active)
                                 AppDestination.SETTINGS -> SettingsScreen(state, onLauncherChanged = { hidden ->
                                     if (LauncherIconController.setHidden(context, hidden)) state.update { setLauncherIconHidden(hidden) }
                                     else message = "桌面图标设置失败"

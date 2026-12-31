@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -75,7 +76,8 @@ fun SettingsLink(title: String, value: String? = null, summary: String? = null,
         }
     } }, endActions = {
         if (value != null) Text(value, Modifier.widthIn(max = 145.dp),
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }, onClick = onClick)
 }
 

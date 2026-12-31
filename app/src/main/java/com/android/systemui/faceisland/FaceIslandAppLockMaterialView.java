@@ -132,10 +132,12 @@ public final class FaceIslandAppLockMaterialView extends ImageView {
                     View.class, int[].class, float.class).invoke(null, this, blend, 1.0f);
             if (glass) {
                 stage = "BLOOM";
-                try {
-                    FaceIslandReflect.call(this, "setMiBloomStroke", bloomParams(backgroundStyle));
-                } catch (Throwable error) {
-                    warn("MATERIAL_OPTIONAL_ERROR", "method=setMiBloomStroke", error);
+                if (!RuntimeSettings.middleBorderGlowEnabled()) {
+                    try {
+                        FaceIslandReflect.call(this, "setMiBloomStroke", bloomParams(backgroundStyle));
+                    } catch (Throwable error) {
+                        warn("MATERIAL_OPTIONAL_ERROR", "method=setMiBloomStroke", error);
+                    }
                 }
                 stage = "GLASS";
                 FaceIslandReflect.call(this, "setMiGlassBlurRadius",
